@@ -1,0 +1,85 @@
+# Daykey
+
+[中文](README.md)
+
+Daykey is a local password vault for Windows. Claude, Codex and Gemini can **use** your passwords and API keys through its MCP server without **reading** them: Daykey types a password into the field itself, or puts a key into the environment of a command, so the secret never enters the conversation and never reaches the model provider.
+
+Three looks, switchable at any time: A Torch dungeon (pixel chest), D Bank vault (pixel vault) and E Minimal.
+
+## How it protects secrets
+
+- **Encryption**: Argon2id (64 MB, 3 passes) turns the master password into the key that unwraps a random vault key; the whole vault (entries and access log) is encrypted with AES-256-GCM. On Windows the file is sealed again with DPAPI, so a copy is useless on another PC or Windows account even to someone who knows the master password. Encrypted backups (.dkv) leave that seal off so they can be imported on a new PC with the master password.
+- **Locking**: the master password is needed after every restart. Once unlocked, Daykey stays open for 12 hours (or 1, 4, 8, 24), counted in wall-clock time, sleep included. When an unlock is needed, a panel slides in from the right edge of the screen.
+- **Only you know the master password**: Daykey does not store it, and it cannot be recovered. Save encrypted backups.
+- **No reading of browser password stores**: the one-click import opens the browser’s own export page and you click Export; Daykey reads only the file you export and deletes it afterwards.
+
+## How agents use secrets
+
+On the Agents page one click adds Daykey to each agent’s settings:
+
+| Agent | Where |
+|---|---|
+| Claude Code | `claude mcp add --scope user` (every project) |
+| Claude Desktop | `claude_desktop_config.json` (also the Microsoft Store build’s folder); restart it |
+| Codex | `[mcp_servers.daykey]` in `~/.codex/config.toml`, shared by the CLI, IDE extension and desktop app |
+| Gemini CLI | `mcpServers` in `~/.gemini/settings.json`, without `trust`, so Gemini asks first too |
+
+Tools:
+
+| Tool | What it does | Does the secret enter the conversation? |
+|---|---|---|
+| `daykey_list` | Search entries; returns refs, names, sites, user names | No |
+| `daykey_fill` | Types the user name and/or password into the focused field | No |
+| `daykey_run` | Runs a command with secrets in environment variables; secrets in the output (also base64, URL-encoded and similar forms) become `[daykey:NAME]` | No |
+| `daykey_copy` | Copies to the clipboard for 30 seconds, kept out of Win+V history | No |
+| `daykey_propose` | Asks you to save a new entry; you type the secret in the panel, the agent gets the ref | No |
+| `daykey_read` | Returns the text. Only for entries you opened for reading; asks every time; marks the entry as exposed | **Yes** |
+| `daykey_status` | Running? Unlocked? | No |
+
+Every request opens a confirmation panel at the right edge of the screen. "Don’t ask again until it locks" covers only that agent, entry and action. Each entry can be closed to particular agents. Every request is written to the access log (encrypted, without secrets).
+
+### Start a CLI with a saved API key
+
+```
+daykey-bridge run -e ANTHROPIC_API_KEY -- claude
+daykey-bridge run -e OPENAI_API_KEY -- codex
+daykey-bridge run -e GEMINI_API_KEY -- gemini
+```
+
+`-e NAME` uses the API key saved under that variable name; `-e NAME=ref` picks an entry. The key goes only into that process’s environment, and its output is masked too. The Agents page has these commands with the full path, ready to copy.
+
+## Import and merging
+
+Reads exports from Chrome, Edge, Google Password Manager, Firefox, Safari, Bitwarden (CSV / JSON), 1Password, LastPass and KeePass (CSV), hand-made sheets (Chinese or English column names; when unsure it asks you which column is which), `.env` files (as API keys) and Daykey backups.
+
+Duplicates:
+
+- The same site (`accounts.google.com` and `mail.google.com` are both `google.com`) plus the same user name (any case) is one entry. When neither has a user name, the password must match too. API keys match on provider and name.
+- Same password: notes and tags are joined; a missing site or user name is filled in.
+- Different password: the imported one is used and the old one goes into history (last 5). If the file says when its password was set and that is older than the current one, it only goes into history.
+- Rows without a site and name, or without a password, are skipped and listed.
+- Each import can be undone in one click. "Merge duplicates" applies the same rules to what is already in the vault.
+
+Export: encrypted backup (.dkv); CSV (logins, Chrome columns) and .env (API keys) are plain text and ask for the master password first.
+
+## Building
+
+Needs Node.js 22.13+ and Go 1.22+.
+
+```
+npm ci
+npm test                 # Node tests, including an end-to-end run of the real Go bridge
+cd bridge && go test ./...
+npm run package:win      # Windows installer and portable app in release/
+```
+
+`--smoke-test <result.json>` starts the real app on a throw-away profile: creates a vault, checks the DPAPI seal, runs an MCP session through the real bridge, and saves screenshots of the main window and the panel in all three themes next to the result. CI runs it on Windows for every change.
+
+The pixel sprites are generated by the scripts in `tools/sprites/`. The pixel font is Fusion Pixel (SIL Open Font License).
+
+## Not done yet
+
+- Direct import of KeePass `.kdbx` and the Dayjob vault
+- Sweeping keys out of Claude Code / Codex / Gemini local transcripts
+- A git credential helper, and a local API gateway (keys without environment variables)
+- Automatic updates and code signing
