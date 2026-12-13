@@ -18,7 +18,7 @@ function hasGo() {
 }
 
 // The real Go bridge against the real app side: MCP in, pipe, service, vault.
-test('bridge end to end: MCP list, fill, run with masking', { skip: !fs.existsSync(binary) && !hasGo() }, async t => {
+test('bridge end to end: MCP list, fill, run with masking', { skip: !fs.existsSync(binary) && !hasGo(), timeout: 120000 }, async t => {
   if (hasGo()) execFileSync('node', [path.join(root, 'scripts', 'build-bridge.mjs')], { stdio: 'ignore' });
   const dir = tempDir(t);
   const vault = createVault({ file: path.join(dir, 'v.dkv'), kdf: FAST_KDF });
@@ -38,8 +38,10 @@ test('bridge end to end: MCP list, fill, run with masking', { skip: !fs.existsSy
   const config = path.join(dir, 'bridge.json');
   writeBridgeConfig(config, { pipe: address, token: 'test-token', appPath: '', version: '0.1.0' });
 
-  const child = spawn(binary, ['mcp', 'codex'], { env: { ...process.env, DAYKEY_BRIDGE_CONFIG: config }, cwd: dir });
-  t.after(() => child.kill());
+  // Not started inside the temp folder: on Windows a running process keeps its folder from being removed.
+  const child = spawn(binary, ['mcp', 'codex'], { env: { ...process.env, DAYKEY_BRIDGE_CONFIG: config }, cwd: root });
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  t.after(async () => { child.stdin.end(); child.kill(); await exited; });
   const replies = new Map();
   let buffer = '';
   child.stdout.setEncoding('utf8');
@@ -59,7 +61,10 @@ test('bridge end to end: MCP list, fill, run with masking', { skip: !fs.existsSy
     return replies.get(id);
   };
   send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
-  assert.equal((await wait(1)).result.serverInfo.name, 'daykey');
+  const init = (await wait(1)).result;
+  assert.equal(init.serverInfo.name, 'daykey');
+  assert.match(init.instructions, /Never read a secret/);
+  assert.match(init.instructions, /do not read what was typed/);
   send({ method: 'notifications/initialized' });
   send({ id: 2, method: 'tools/call', params: { name: 'daykey_list', arguments: {} } });
   const list = (await wait(2)).result;

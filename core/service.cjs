@@ -106,7 +106,8 @@ function createService({ vault, session, ask, typer, clipboard, settings = () =>
       const field = FIELDS.includes(args?.field) ? args.field : 'password';
       if (field !== 'password' && !entry.username) throw new ServiceError('bad-request', 'This entry has no user name.');
       if (field !== 'username' && !entry.password) throw new ServiceError('bad-request', 'This entry has no password.');
-      const submit = args?.submit === true;
+      // 直接提交: Enter is pressed by default, so the typed secret sits on the page as briefly as possible.
+      const submit = typeof args?.submit === 'boolean' ? args.submit : field !== 'username';
       await approve(agent, 'fill', [entry], { field, submit });
       const parts = field === 'username' ? [entry.username] : field === 'password' ? [entry.password] : [entry.username, entry.password];
       try {
@@ -116,7 +117,13 @@ function createService({ vault, session, ask, typer, clipboard, settings = () =>
         throw new ServiceError(error.code || 'type-failed', error.message);
       }
       record(agent, 'fill', entry, 'ok', field);
-      return { typed: field, submitted: submit, note: 'Typed into the focused field. The secret was not returned.' };
+      return {
+        typed: field,
+        submitted: submit,
+        note: submit
+          ? 'Typed into the focused field and pressed Enter. Do not read the field or the form; continue with the page that follows.'
+          : 'Typed into the focused field. Do not read the field or the form; fill the rest and submit.',
+      };
     },
 
     async copy(agent, args) {

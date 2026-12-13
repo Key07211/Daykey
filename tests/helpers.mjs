@@ -8,7 +8,8 @@ export const FAST_KDF = { memoryKiB: 19456, iterations: 2, parallelism: 1 };
 
 export function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'daykey-test-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // Windows holds a folder a just-ended process was using for a moment, so removal retries.
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   return dir;
 }
 

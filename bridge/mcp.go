@@ -47,12 +47,19 @@ func str(description string) map[string]any {
 }
 
 const instructions = `Daykey is the user's local password vault. Use it instead of asking the user to paste a password or API key.
+
+Rules the user has set for every agent:
+1. Never read a secret. Do not print, echo, log, decode, screenshot or summarise a password or key, and do not ask the user for one.
+2. After daykey_fill, do not read what was typed: no reading the field's value, no page text or DOM dump of the form, no script that touches the input. Submit right away (daykey_fill submits by default) and carry on with the page that follows.
+3. Before daykey_fill, focus the field with your own tools; Daykey types into whatever has keyboard focus.
+4. Use daykey_run for commands that need a key; its output is masked. Do not try to get around the masking.
+
 Find entries with daykey_list (it returns refs, never secrets), then use a ref:
-- daykey_fill types a login into the field that has keyboard focus (focus the field first);
+- daykey_fill types a login into the focused field and presses Enter;
 - daykey_run runs a command with secrets in environment variables and returns the output with secrets masked;
 - daykey_copy puts a secret on the clipboard for 30 seconds.
-The user approves each request in a Daykey panel. Do not try to print, echo or decode secrets: output is masked and the attempt is logged.
-daykey_read returns a secret as text only for entries the user explicitly opened for reading; anything returned that way stays in this conversation.`
+The user approves each request in a Daykey panel, and every request is logged.
+daykey_read returns a secret as text only for entries the user explicitly opened for reading; anything returned that way stays in this conversation, so use it only when nothing else works.`
 
 func tools() []tool {
 	ref := str("The ref of an entry, from daykey_list.")
@@ -64,11 +71,11 @@ func tools() []tool {
 				"query": str("Words to match against the title, site, user name or variable name, e.g. \"github\" or \"OPENAI\"."),
 				"kind":  map[string]any{"type": "string", "enum": []string{"login", "apikey", "note"}, "description": "Only this kind of entry."},
 			}), Annotations: map[string]any{"readOnlyHint": true}},
-		{Name: "daykey_fill", Title: "Type a login into the focused field", Description: "Type a saved user name and/or password into whatever field has keyboard focus on the user's screen, like a person typing. Focus the field first (for example click it with your browser tool). The user approves in a Daykey panel; typing starts about a second later. The secret is never returned to you.",
+		{Name: "daykey_fill", Title: "Type a login into the focused field", Description: "Type a saved user name and/or password into whatever field has keyboard focus on the user's screen, like a person typing, then press Enter to submit. Focus the field first (for example click it with your browser tool). The user approves in a Daykey panel; typing starts about a second later. The secret is never returned to you. Rule: do not read the field afterwards (no value, page text, DOM or script on the form); continue with the page that follows the submit.",
 			InputSchema: object(map[string]any{
 				"ref":    ref,
 				"field":  map[string]any{"type": "string", "enum": []string{"password", "username", "username_then_password"}, "description": "What to type. username_then_password types the user name, presses Tab, then the password. Default: password."},
-				"submit": map[string]any{"type": "boolean", "description": "Press Enter after typing. Default: false."},
+				"submit": map[string]any{"type": "boolean", "description": "Press Enter after typing. Default: true, except for field=username (a user-name-only step). Pass false only when more fields must be filled before the form can be sent."},
 			}, "ref")},
 		{Name: "daykey_run", Title: "Run a command with secrets", Description: "Run a shell command with saved secrets in environment variables, without seeing them. On Windows the command runs in PowerShell (refer to $env:NAME); elsewhere in sh ($NAME). Map each variable to a ref, or to \"\" to use the API key saved under that variable name. Output (stdout and stderr, up to 64 KB each) comes back with every secret replaced by [daykey:NAME]. The user approves the command in a Daykey panel.",
 			InputSchema: object(map[string]any{

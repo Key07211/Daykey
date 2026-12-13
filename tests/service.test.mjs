@@ -51,7 +51,9 @@ test('fill asks, types, logs, and the grant skips the next question until cleare
   const { service, calls, vault, ids } = await setup(t, { answers: ['grant', 'deny'] });
   const result = await call(service, 'claude', 'fill', { ref: ids.github });
   assert.equal(JSON.stringify(result).includes('gh-secret'), false);
-  assert.deepEqual(calls.typed[0].parts, ['gh-secret-123']);
+  assert.deepEqual(calls.typed[0], { parts: ['gh-secret-123'], submit: true }, 'submits by default');
+  assert.equal(result.submitted, true);
+  assert.match(result.note, /Do not read the field/);
   await call(service, 'claude', 'fill', { ref: ids.github, field: 'username_then_password', submit: true });
   assert.equal(calls.confirm.length, 1, 'the grant covers this agent, action and entry, whatever the field');
   assert.deepEqual(calls.typed[1], { parts: ['me@example.com', 'gh-secret-123'], submit: true });
@@ -61,6 +63,14 @@ test('fill asks, types, logs, and the grant skips the next question until cleare
   assert.ok(log.some(item => item.action === 'fill' && item.result === 'ok'));
   assert.ok(log.some(item => item.action === 'fill' && item.result === 'denied'));
   assert.ok(!JSON.stringify(log).includes('gh-secret-123'));
+});
+
+test('fill submits by default, except a user-name-only step or when told not to', async t => {
+  const { service, calls, ids } = await setup(t, { answers: ['grant'] });
+  await call(service, 'claude', 'fill', { ref: ids.github, field: 'username' });
+  await call(service, 'claude', 'fill', { ref: ids.github, submit: false });
+  await call(service, 'claude', 'fill', { ref: ids.github, field: 'username_then_password' });
+  assert.deepEqual(calls.typed.map(job => job.submit), [false, false, true]);
 });
 
 test('grants are per agent, action and entry', async t => {

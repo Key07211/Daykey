@@ -58,6 +58,7 @@ jobs:
           go test ./...
           if ($LASTEXITCODE -ne 0) { throw 'Bridge tests failed' }
       - name: Run tests
+        timeout-minutes: 15
         run: |
           npm test
           if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
