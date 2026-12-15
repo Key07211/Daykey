@@ -29,6 +29,7 @@ function screenshot(file) {
 // The address bar and the first words of the page in the window in front, so the log alone says where the
 // browser ended up.
 const READ_PAGE = `
+param([string]$Press = '')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -43,6 +44,19 @@ function Find($kind, $max) {
   foreach ($element in $found) { if ($list.Count -ge $max) { break }; $list += ,$element }
   return ,$list
 }
+$pressed = $false
+if ($Press) {
+  foreach ($button in (Find ($type::Button) 300)) {
+    $name = ''
+    try { $name = $button.Current.Name } catch {}
+    if ($name -ne $Press) { continue }
+    try { $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); $pressed = $true } catch {
+      try { $button.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); $pressed = $true } catch {}
+    }
+    break
+  }
+  Start-Sleep -Milliseconds 1500
+}
 $bars = @()
 foreach ($edit in (Find ($type::Edit) 4)) {
   $value = ''
@@ -52,17 +66,17 @@ foreach ($edit in (Find ($type::Edit) 4)) {
   $bars += ,@{ name = $name; value = $value }
 }
 $words = @()
-foreach ($kind in @($type::Text, $type::Button, $type::Hyperlink)) {
+foreach ($kind in @($type::Text, $type::Button, $type::Hyperlink, $type::MenuItem)) {
   foreach ($element in (Find $kind 150)) { $name = ''; try { $name = $element.Current.Name } catch {}; if ($name -and $words -notcontains $name) { $words += $name } }
 }
-@{ bars = $bars; words = $words } | ConvertTo-Json -Compress -Depth 4
+@{ bars = $bars; words = $words; pressed = $pressed } | ConvertTo-Json -Compress -Depth 4
 `;
 
-function readPage() {
+function readPage(press = '') {
   const file = path.join(os.tmpdir(), `daykey-probe-read-${process.pid}.ps1`);
   try {
     fs.writeFileSync(file, `\uFEFF${READ_PAGE}`, 'utf8');
-    const text = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { encoding: 'utf8', timeout: 60000 });
+    const text = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...(press ? ['-Press', press] : [])], { encoding: 'utf8', timeout: 60000 });
     return JSON.parse(text.trim().split(/\r?\n/).pop());
   } catch (error) {
     return { error: String(error.stderr || error.message).slice(0, 400) };
@@ -76,6 +90,12 @@ const also = String(process.env.DAYKEY_PROBE_ALSO || '').split(',').map(item => 
   const at = item.indexOf('=');
   return { id: item.slice(0, at), url: item.slice(at + 1), extra: true };
 });
+
+// A button to press on a browser's page, to print what it opens: DAYKEY_PROBE_PRESS="edge=show more".
+const press = Object.fromEntries(String(process.env.DAYKEY_PROBE_PRESS || '').split(',').map(item => item.trim()).filter(Boolean).map(item => {
+  const at = item.indexOf('=');
+  return [item.slice(0, at), item.slice(at + 1)];
+}));
 
 let failed = false;
 let shot = 0;
@@ -96,6 +116,12 @@ for (const { id, url, extra } of [{ id: 'chrome' }, { id: 'edge' }, ...also]) {
   const stayed = (page.bars || []).some(bar => String(bar.value).replace(/\/$/, '') === browser.url);
   console.log(`${id} page: ${JSON.stringify({ stayed, ...page })}`);
   if ((result.status !== 'opened' || !stayed) && !extra) failed = true;
+  if (press[id] && !extra) {
+    const after = readPage(press[id]);
+    const fresh = (after.words || []).filter(word => !(page.words || []).includes(word));
+    console.log(`${id} after "${press[id]}": ${JSON.stringify({ pressed: after.pressed, new: fresh, error: after.error })}`);
+    screenshot(path.join(out, `browser-${id}-pressed.png`));
+  }
   try { execFileSync('taskkill', ['/IM', browser.exe, '/F', '/T'], { stdio: 'ignore' }); } catch { /* already gone */ }
   await sleep(1500);
 }

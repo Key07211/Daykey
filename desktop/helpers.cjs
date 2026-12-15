@@ -128,12 +128,12 @@ function installBridge({ source, target }) {
 }
 
 const BROWSERS = {
-  chrome: { label: 'Chrome', exe: 'chrome.exe', url: 'chrome://password-manager/settings', menu: ['⋮ → 密码和自动填充 → Google 密码管理工具 → 设置', '⋮ → Passwords and autofill → Google Password Manager → Settings'], paths: env => [
+  chrome: { label: 'Chrome', exe: 'chrome.exe', url: 'chrome://password-manager/settings', menu: ['⋮ → 密码和自动填充 → Google 密码管理工具 → 设置', '⋮ → Passwords and autofill → Google Password Manager → Settings'], how: ['点「导出密码」那一行的「下载文件」', 'Click Download file in the Export passwords row'], paths: env => [
     env.ProgramFiles && path.join(env.ProgramFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
     env['ProgramFiles(x86)'] && path.join(env['ProgramFiles(x86)'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
     env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'),
   ] },
-  edge: { label: 'Edge', exe: 'msedge.exe', url: 'edge://settings/autofill/passwords', menu: ['⋯ → 设置 → 密码和自动填充 → Microsoft 密码管理器', '⋯ → Settings → Passwords and autofill → Microsoft Password Manager'], paths: env => [
+  edge: { label: 'Edge', exe: 'msedge.exe', url: 'edge://settings/autofill/passwords', menu: ['⋯ → 设置 → 密码和自动填充 → Microsoft 密码管理器', '⋯ → Settings → Passwords and autofill → Microsoft Password Manager'], how: ['点「密码」标题右边的 ⋯，选「导出密码」', 'Click the ⋯ beside the Passwords heading and choose Export passwords'], paths: env => [
     env['ProgramFiles(x86)'] && path.join(env['ProgramFiles(x86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
     env.ProgramFiles && path.join(env.ProgramFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
   ] },
@@ -177,7 +177,7 @@ function landingPage({ marker, browser, zh }) {
       <code id="address">${escapeHtml(browser.url)}</code>
       <button type="button" id="copy">${escapeHtml(t('复制地址', 'Copy the address'))}</button></li>
     <li>${escapeHtml(t(`或者从菜单进去：${browser.menu[0]}`, `Or go through the menu: ${browser.menu[1]}`))}</li>
-    <li>${escapeHtml(t('点「导出密码」，存到「下载」文件夹。Daykey 会自动导入，然后删掉这个明文文件。', 'Choose Export passwords and save to Downloads. Daykey imports the file and then deletes it.'))}</li>
+    <li>${escapeHtml(t(`${browser.how[0]}，存到「下载」文件夹。Daykey 会自动导入，然后删掉这个明文文件。`, `${browser.how[1]}, and save to Downloads. Daykey imports the file and then deletes it.`))}</li>
   </ol>
 </main>
 <script>

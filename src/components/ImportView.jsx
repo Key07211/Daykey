@@ -110,7 +110,9 @@ export function ImportView({ state }) {
           <button type="button" className="btn" disabled={Boolean(waiting)} onClick={() => guided('edge')}>{t('Edge（Microsoft 账户）', 'Edge (Microsoft account)')}</button>
         </div>
         {waiting && page && page.status !== 'manual' && (
-          <div className="notice">{t('浏览器已经在密码设置页了：点「导出密码」，存到「下载」文件夹。', 'The browser is on its password settings: choose Export passwords and save to Downloads.')}</div>
+          <div className="notice">{page.how
+            ? t(`浏览器已经在密码设置页了：${page.how[0]}，存到「下载」文件夹。`, `The browser is on its password settings: ${page.how[1]}, and save to Downloads.`)
+            : t('浏览器已经在密码设置页了：点「导出密码」，存到「下载」文件夹。', 'The browser is on its password settings: choose Export passwords and save to Downloads.')}</div>
         )}
         {waiting && page && page.status === 'manual' && (
           <div className="notice warn row-flex wrap">

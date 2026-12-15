@@ -380,7 +380,7 @@ function startGuided(target) {
     openBrowserPage({ browser, binary: bridge.path, dir: path.join(userData, 'open'), zh: settings.get().language !== 'en' })
       .catch(error => ({ status: 'manual', url: browser.url, reason: error.message }))
       .then(result => {
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('import:guided-page', { target, status: result.status, url: result.url });
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('import:guided-page', { target, status: result.status, url: result.url, how: browser.how });
       });
   }
   const watcher = watchDownloads({
