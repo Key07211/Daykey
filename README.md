@@ -6,6 +6,17 @@ Daykey 是一个只在本机运行的 Windows 密码箱。Claude、Codex、Gemin
 
 三套外观可以随时切换：A 火把地牢（像素宝箱）、D 银行金库（像素金库）、E 简约。
 
+![三套外观轮流切换：火把地牢、银行金库、简约](docs/media/themes.webp)
+
+**Windows x64 · v0.1.0 · 中文 / English · 只存在本机**
+
+## 下载
+
+- **[安装版（Daykey-Setup.exe）](https://github.com/Key07211/Daykey/releases/latest/download/Daykey-Setup.exe)**
+- **[便携版（Daykey-Portable.exe）](https://github.com/Key07211/Daykey/releases/latest/download/Daykey-Portable.exe)**：不用安装，直接运行
+
+[Releases](https://github.com/Key07211/Daykey/releases/latest) 页面上还有带版本号的同名文件和 SHA-256 校验文件。程序还没有签名，Windows 第一次可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。第一次打开时设一个主密码，然后在「导入导出」里导入浏览器或其他密码管理器的导出文件，在「连接 agent」里一键连上 Claude、Codex、Gemini。
+
 ## 它怎么保护密码
 
 - **加密**：主密码经 Argon2id（64 MB 内存、3 轮）派生出密钥，用来解开一把随机的密码箱密钥；整个密码箱（条目和取用记录）用 AES-256-GCM 加密。在 Windows 上，整个文件外面再用 DPAPI 封一层，拷到别的电脑或别的 Windows 账户上，即使知道主密码也打不开。加密备份（.dkv）不带这一层，换电脑时用主密码导入。
@@ -16,6 +27,8 @@ Daykey 是一个只在本机运行的 Windows 密码箱。Claude、Codex、Gemin
 ## agent 怎么用密码
 
 在「连接 agent」页点一下，Daykey 会把自己加进对应的配置：
+
+![「连接 agent」页：Claude Code、Claude Desktop、Codex、Gemini CLI 各一张卡片](docs/media/agents.webp)
 
 | agent | 写到哪里 |
 |---|---|
@@ -38,7 +51,11 @@ agent 能用的工具：
 
 Daykey 的 MCP 自带一段规则，agent 连上时就会读到：不许读、打印或复述密码，代填后不许回头读输入框或表单，直接提交。代填的返回结果里也会再提醒一次。这是 agent 会遵守的规则，不是技术上的锁：密码打进网页后，网页本身仍然拿着它。
 
+![屏幕右边的确认面板：Claude Code 要填 GitHub 的密码（火把地牢）、Codex 要带着 OpenAI 密钥运行命令（银行金库）、密码箱上锁时的解锁面板（简约）](docs/media/panels.webp)
+
 每个请求都会在屏幕右边弹出确认面板。可以选「上锁前不再问」，只对这个 agent、这个条目、这个动作有效。每个条目可以单独设置哪些 agent 能用它。所有请求都记在「取用记录」里（加密保存，不含密码）。
+
+![取用记录：哪个 agent、什么时候、对哪个条目做了什么](docs/media/log.webp)
 
 ### 用存好的 API 密钥启动命令行
 
@@ -75,7 +92,7 @@ cd bridge && go test ./...
 npm run package:win      # Windows 安装版和免安装版，输出到 release/
 ```
 
-`--smoke-test <结果.json>` 会用一个临时目录启动真实程序：建密码箱、检查 DPAPI 封装、通过真实的桥做一次 MCP 会话，并把三套主题的主窗口和面板截图存到结果旁边。CI 每次都会在 Windows 上跑一遍。
+`--smoke-test <结果.json>` 会用一个临时目录启动真实程序：建密码箱、检查 DPAPI 封装、通过真实的桥做一次 MCP 会话，并把三套主题的主窗口和面板截图存到结果旁边。CI 每次都会在 Windows 上跑一遍。README 里的图也来自真实程序，条目都是编出来的示例。
 
 像素精灵图由 `tools/sprites/` 里的脚本生成。像素字体是 Fusion Pixel（SIL Open Font License）。
 
