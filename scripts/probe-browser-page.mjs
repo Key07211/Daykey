@@ -1,7 +1,8 @@
 // Tries the "open the browser's password settings" step of the guided import against the Chrome and Edge that
 // are installed on this Windows machine, with the real bridge helper: opens each with a fresh profile, lets the
-// helper type the address, prints what the window in front shows and saves a screenshot. Used by CI, where no
-// person can look; run it by hand with `node scripts/probe-browser-page.mjs <folder>`.
+// helper type the address, prints what the window in front shows (its title, its address bar and the words on
+// the page, read through UI Automation) and saves a screenshot. Used by CI, where no person can look; run it by
+// hand with `node scripts/probe-browser-page.mjs <folder>`.
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -25,6 +26,51 @@ function screenshot(file) {
   try { execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: 'ignore' }); } catch (error) { console.log(`screenshot failed: ${error.message}`); }
 }
 
+// The address bar and the first words of the page in the window in front, so the log alone says where the
+// browser ended up.
+const READ_PAGE = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -Namespace Probe -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();'
+$auto = [System.Windows.Automation.AutomationElement]
+$type = [System.Windows.Automation.ControlType]
+$window = $auto::FromHandle([Probe.Win]::GetForegroundWindow())
+function Find($kind, $max) {
+  $condition = New-Object System.Windows.Automation.PropertyCondition($auto::ControlTypeProperty, $kind)
+  $found = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+  $list = @()
+  foreach ($element in $found) { if ($list.Count -ge $max) { break }; $list += ,$element }
+  return ,$list
+}
+$bars = @()
+foreach ($edit in (Find ($type::Edit) 4)) {
+  $value = ''
+  try { $value = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch {}
+  $name = ''
+  try { $name = $edit.Current.Name } catch {}
+  $bars += ,@{ name = $name; value = $value }
+}
+$words = @()
+foreach ($kind in @($type::Text, $type::Button, $type::Hyperlink)) {
+  foreach ($element in (Find $kind 80)) { $name = ''; try { $name = $element.Current.Name } catch {}; if ($name -and $words -notcontains $name) { $words += $name } }
+}
+@{ bars = $bars; words = $words } | ConvertTo-Json -Compress -Depth 4
+`;
+
+function readPage() {
+  const file = path.join(os.tmpdir(), `daykey-probe-read-${process.pid}.ps1`);
+  try {
+    fs.writeFileSync(file, `\uFEFF${READ_PAGE}`, 'utf8');
+    const text = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { encoding: 'utf8', timeout: 60000 });
+    return JSON.parse(text.trim().split(/\r?\n/).pop());
+  } catch (error) {
+    return { error: String(error.stderr || error.message).slice(0, 400) };
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+}
+
 let failed = false;
 for (const id of ['chrome', 'edge']) {
   const browser = findBrowser(id);
@@ -32,11 +78,12 @@ for (const id of ['chrome', 'edge']) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), `daykey-probe-${id}-`));
   const result = await openBrowserPage({
     browser, binary, dir: path.join(out, `open-${id}`), zh: false,
-    extraArgs: ['--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`],
+    extraArgs: ['--no-first-run', '--no-default-browser-check', '--force-renderer-accessibility', `--user-data-dir=${profile}`],
   });
   await sleep(2500);
   screenshot(path.join(out, `browser-${id}.png`));
   console.log(`${id}: ${JSON.stringify({ status: result.status, title: result.title, reason: result.reason, url: result.url })}`);
+  console.log(`${id} page: ${JSON.stringify(readPage())}`);
   if (result.status !== 'opened') failed = true;
   try { execFileSync('taskkill', ['/IM', browser.exe, '/F', '/T'], { stdio: 'ignore' }); } catch { /* already gone */ }
   await sleep(1500);
