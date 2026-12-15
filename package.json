@@ -1,6 +1,6 @@
 {
   "name": "daykey",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Daykey · 本地密码箱，让 Claude、Codex、Gemini 用密码而不读密码",
   "main": "desktop/main.cjs",

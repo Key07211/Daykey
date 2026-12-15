@@ -110,7 +110,7 @@ func maskString(text string, secrets map[string]string) string {
 
 // runCLI: daykey-bridge run -e OPENAI_API_KEY -e DB_PASSWORD=k_ab12cd -- python app.py
 // Output is masked line by line as it arrives; the exit code is the command's.
-func runCLI(args []string) int {
+func runCLI(agent string, args []string) int {
 	env := map[string]string{}
 	cwd := ""
 	i := 0
@@ -145,7 +145,7 @@ command:
 		fmt.Fprintln(os.Stderr, "usage: daykey-bridge run -e NAME[=ref] [-e ...] [--cwd DIR] -- COMMAND [ARGS...]")
 		return 2
 	}
-	c := newClient("cli")
+	c := newClient(agent)
 	secrets, err := fetchSecrets(c, env, strings.Join(rest, " "), cwd)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "daykey run:", err)

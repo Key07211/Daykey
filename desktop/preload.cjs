@@ -11,7 +11,7 @@ const CHANNELS = new Set([
   'log:list', 'agents:status', 'agents:connect', 'agents:disconnect', 'settings:set', 'bridge:info',
   'panel:state', 'panel:unlock', 'panel:answer', 'panel:propose', 'panel:dismiss', 'panel:generate',
 ]);
-const EVENTS = new Set(['state:changed', 'panel:update', 'import:guided-done']);
+const EVENTS = new Set(['state:changed', 'panel:update', 'import:guided-done', 'import:guided-page']);
 
 contextBridge.exposeInMainWorld('daykey', {
   invoke(channel, payload) {

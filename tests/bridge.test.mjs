@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { require, FAST_KDF, tempDir } from './helpers.mjs';
 
 const { createVault } = require('../core/vault.cjs');
@@ -82,4 +82,29 @@ test('bridge end to end: MCP list, fill, run with masking', { skip: !fs.existsSy
   assert.match(read.content[0].text, /no-plaintext/);
   const log = vault.logs();
   assert.ok(log.some(item => item.agent === 'codex' && item.action === 'run' && item.result === 'ok'));
+
+  // On demand: the same requests as one short process each, the way an agent with the Daykey skill makes them.
+  const once = (...args) => new Promise(resolve => {
+    execFile(binary, ['do', 'gemini', ...args], { env: { ...process.env, DAYKEY_BRIDGE_CONFIG: config }, cwd: root }, (error, stdout, stderr) => {
+      resolve({ code: error ? error.code : 0, stdout, stderr });
+    });
+  });
+  const listed = await once('list', 'query=openai');
+  assert.equal(listed.code, 0, listed.stderr);
+  assert.equal(JSON.parse(listed.stdout).entries[0].ref, key.id);
+  assert.ok(!listed.stdout.includes('REALSECRET'));
+  const login = vault.add({ kind: 'login', title: 'Forum', url: 'https://forum.example', username: 'me', password: 'forum-SECRET-9' });
+  const filled = await once('fill', `ref=${login.id}`);
+  assert.equal(filled.code, 0, filled.stderr);
+  assert.deepEqual(typed.at(-1), { parts: ['forum-SECRET-9'], submit: true });
+  assert.match(JSON.parse(filled.stdout).note, /Do not read the field/);
+  assert.ok(!filled.stdout.includes('SECRET'));
+  const ran = await once('run', '-e', 'OPENAI_API_KEY', '--', process.execPath, '-e', 'console.log("key=" + process.env.OPENAI_API_KEY)');
+  assert.equal(ran.code, 0, ran.stderr);
+  assert.equal(ran.stdout.trim(), 'key=[daykey:OPENAI_API_KEY]');
+  const refused = await once('read', `ref=${key.id}`);
+  assert.equal(refused.code, 1);
+  assert.equal(JSON.parse(refused.stderr).error, 'no-plaintext');
+  assert.equal((await once('steal')).code, 2);
+  assert.ok(vault.logs().some(item => item.agent === 'gemini' && item.action === 'fill' && item.result === 'ok'));
 });

@@ -2,6 +2,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { skillText, isOurs, SKILL_NAME } = require('./skill.cjs');
+
 const SERVER = 'daykey';
 
 /**
@@ -10,7 +12,15 @@ const SERVER = 'daykey';
  *   Claude Desktop  claude_desktop_config.json, in %APPDATA%\Claude and, for the Store build, its package folder
  *   Codex           ~/.codex/config.toml [mcp_servers.daykey], shared by the CLI, the IDE extension and the app
  *   Gemini CLI      ~/.gemini/settings.json mcpServers (user scope; `trust` stays off so Gemini still asks)
- * Each one is { id, label, state: missing | off | on | changed, detail }.
+ * Each one is { id, label, state: missing | off | on | changed, detail, mode, modes }.
+ *
+ * Two ways to connect (`mode`):
+ *   skill  按需: a Daykey skill in the agent's skills folder. The agent keeps a two-line description and runs
+ *          `daykey-bridge do …` when it needs a secret; no process and no connection in between. The default
+ *          wherever the agent reads skills (Claude Code, Codex, Gemini CLI).
+ *   mcp    常驻: an MCP server entry. The agent starts the bridge with every window and keeps it, and puts the
+ *          tool descriptions in every conversation. The only way for Claude Desktop.
+ * Connecting one way removes the other, so an agent never has both.
  */
 function createAgents({ home, appData, localAppData, env = process.env, platform = process.platform, bridgePath, exec, which, fsImpl = fs }) {
   const win = platform === 'win32';
@@ -104,6 +114,46 @@ function createAgents({ home, appData, localAppData, env = process.env, platform
   const codexFile = path.join(codexHome, 'config.toml');
   const claudeCodeFile = path.join(home, '.claude.json');
   const geminiFile = path.join(env.GEMINI_CLI_HOME || home, '.gemini', 'settings.json');
+  const claudeHome = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+  const skillOf = (folder, agent) => ({ file: path.join(folder, 'skills', SKILL_NAME, 'SKILL.md'), agent });
+  const skills = {
+    'claude-code': skillOf(claudeHome, 'claude'),
+    codex: skillOf(codexHome, 'codex'),
+    gemini: skillOf(path.dirname(geminiFile), 'gemini'),
+  };
+
+  function skillState(id) {
+    const skill = skills[id];
+    if (!skill) return null;
+    const text = readText(skill.file);
+    if (text === null) return { state: 'off' };
+    if (text === skillText({ agent: skill.agent, bridgePath })) return { state: 'on' };
+    return { state: 'changed', detail: skill.file };
+  }
+
+  function skillWrite(id) {
+    const skill = skills[id];
+    const text = skillText({ agent: skill.agent, bridgePath });
+    const old = readText(skill.file);
+    if (old === text) return false;
+    // A skill of the same name that Daykey did not write is kept beside the new one.
+    if (old !== null && !isOurs(old)) writeText(skill.file, text);
+    else {
+      fsImpl.mkdirSync(path.dirname(skill.file), { recursive: true });
+      fsImpl.writeFileSync(skill.file, text);
+    }
+    return true;
+  }
+
+  function skillRemove(id) {
+    const skill = skills[id];
+    if (!skill) return;
+    const text = readText(skill.file);
+    if (text === null) return;
+    if (!isOurs(text)) throw new Error(`${skill.file} was not written by Daykey; remove it yourself.`);
+    fsImpl.unlinkSync(skill.file);
+    try { fsImpl.rmdirSync(path.dirname(skill.file)); } catch { /* other files in the folder stay */ }
+  }
 
   function claudeDesktopFiles() {
     const files = [];
@@ -203,30 +253,61 @@ function createAgents({ home, appData, localAppData, env = process.env, platform
     },
   };
 
-  function status() {
-    return Object.entries(targets).map(([id, target]) => {
-      if (!target.present()) return { id, label: target.label, state: 'missing' };
-      let state;
-      try { state = target.state(); } catch (error) { state = { state: 'error', detail: error.message }; }
-      return { id, label: target.label, ...state };
-    });
+  function mcpState(target) {
+    try { return target.state(); } catch (error) { return { state: 'error', detail: error.message }; }
   }
 
-  async function connect(id) {
+  function one(id) {
+    const target = targets[id];
+    const modes = skills[id] ? ['skill', 'mcp'] : ['mcp'];
+    if (!target.present()) return { id, label: target.label, state: 'missing', mode: null, modes };
+    const mcp = mcpState(target);
+    const skill = skillState(id);
+    if (skill && skill.state !== 'off') {
+      return { id, label: target.label, ...skill, mode: 'skill', modes, alsoMcp: mcp.state === 'on' || mcp.state === 'changed' };
+    }
+    return { id, label: target.label, ...mcp, mode: mcp.state === 'off' ? null : 'mcp', modes };
+  }
+
+  const status = () => Object.keys(targets).map(one);
+
+  async function connect(id, mode) {
     const target = targets[id];
     if (!target) throw new Error('Unknown agent.');
-    await target.connect();
-    return status().find(item => item.id === id);
+    const chosen = mode === 'mcp' || !skills[id] ? 'mcp' : 'skill';
+    if (chosen === 'skill') {
+      skillWrite(id);
+      if (mcpState(target).state !== 'off') await target.disconnect();
+    } else {
+      skillRemove(id);
+      await target.connect();
+    }
+    return one(id);
   }
 
   async function disconnect(id) {
     const target = targets[id];
     if (!target) throw new Error('Unknown agent.');
-    await target.disconnect();
-    return status().find(item => item.id === id);
+    skillRemove(id);
+    if (mcpState(target).state !== 'off') await target.disconnect();
+    return one(id);
   }
 
-  return { status, connect, disconnect, ids: Object.keys(targets), files: { codexFile, claudeCodeFile, geminiFile, claudeDesktopFiles } };
+  // The skill text names the bridge's path and may change between versions: rewrite the ones Daykey wrote.
+  function refreshSkills() {
+    const updated = [];
+    for (const id of Object.keys(skills)) {
+      const text = readText(skills[id].file);
+      if (text === null || !isOurs(text)) continue;
+      try { if (skillWrite(id)) updated.push(id); } catch { /* read-only folder: the page shows it as changed */ }
+    }
+    return updated;
+  }
+
+  return {
+    status, connect, disconnect, refreshSkills, ids: Object.keys(targets),
+    files: { codexFile, claudeCodeFile, geminiFile, claudeDesktopFiles, skills: Object.fromEntries(Object.entries(skills).map(([id, skill]) => [id, skill.file])) },
+  };
 }
 
 // Quotes one argument for cmd.exe, which runs .cmd and .bat shims (npm installs codex, gemini and claude so).
