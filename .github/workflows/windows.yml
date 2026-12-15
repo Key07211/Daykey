@@ -82,6 +82,8 @@ jobs:
       - name: Open the password settings of the real Chrome and Edge
         continue-on-error: true
         timeout-minutes: 5
+        env:
+          DAYKEY_PROBE_ALSO: edge=edge://settings/autofill/passwords/settings,edge=edge://settings/autofill,edge=edge://wallet/passwords,edge=edge://password-manager/passwords,edge=edge://password-manager/settings
         run: |
           node scripts/probe-browser-page.mjs smoke
           if ($LASTEXITCODE -ne 0) { throw 'A browser did not reach its password settings' }

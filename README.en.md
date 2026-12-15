@@ -76,7 +76,7 @@ daykey-bridge run -e GEMINI_API_KEY -- gemini
 
 ## Import and merging
 
-The one-click import goes straight to each password settings page: Google Password Manager is a web page; Chrome and Edge do not accept their own settings pages (`chrome://password-manager/settings`, `edge://settings/passwords`) from the command line, so Daykey opens a small local page and, once it is in front, types the address into the address bar for you. If the browser does not move on, that page lists the steps to do by hand.
+The one-click import goes straight to each password settings page: Google Password Manager is a web page; Chrome and Edge do not accept their own settings pages (`chrome://password-manager/settings`, `edge://settings/autofill/passwords`) from the command line, so Daykey opens a small local page and, once it is in front, types the address into the address bar for you. If the browser does not move on, that page lists the steps to do by hand.
 
 File import reads exports from Chrome, Edge, Google Password Manager, Firefox, Safari, Bitwarden (CSV / JSON), 1Password, LastPass and KeePass (CSV), hand-made sheets (Chinese or English column names; when unsure it asks you which column is which), `.env` files (as API keys) and Daykey backups.
 

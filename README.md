@@ -76,7 +76,7 @@ daykey-bridge run -e GEMINI_API_KEY -- gemini
 
 ## 导入和合并
 
-一键导入会直接打开各家的密码设置页：Google 密码管理器是网页；Chrome 和 Edge 的设置页（`chrome://password-manager/settings`、`edge://settings/passwords`）浏览器不接受从命令行打开，所以 Daykey 先打开一个本地小页面，等它出现在最前面后替你在地址栏输入这个地址。如果没跳过去，那个小页面上写着手动步骤。
+一键导入会直接打开各家的密码设置页：Google 密码管理器是网页；Chrome 和 Edge 的设置页（`chrome://password-manager/settings`、`edge://settings/autofill/passwords`）浏览器不接受从命令行打开，所以 Daykey 先打开一个本地小页面，等它出现在最前面后替你在地址栏输入这个地址。如果没跳过去，那个小页面上写着手动步骤。
 
 从文件导入支持 Chrome、Edge、Google 密码管理器、Firefox、Safari、Bitwarden（CSV / JSON）、1Password、LastPass、KeePass（CSV）导出的文件，自己做的表格（列名中英文都行，认不出时让你指定每一列），`.env` 文件（变成 API 密钥），以及 Daykey 加密备份。
 

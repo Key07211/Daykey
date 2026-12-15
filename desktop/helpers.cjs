@@ -133,7 +133,7 @@ const BROWSERS = {
     env['ProgramFiles(x86)'] && path.join(env['ProgramFiles(x86)'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
     env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'),
   ] },
-  edge: { label: 'Edge', exe: 'msedge.exe', url: 'edge://settings/passwords', menu: ['Alt+F → 密码 → ⋯', 'Alt+F → Passwords → ⋯'], paths: env => [
+  edge: { label: 'Edge', exe: 'msedge.exe', url: 'edge://settings/autofill/passwords', menu: ['⋯ → 设置 → 密码和自动填充 → Microsoft 密码管理器', '⋯ → Settings → Passwords and autofill → Microsoft Password Manager'], paths: env => [
     env['ProgramFiles(x86)'] && path.join(env['ProgramFiles(x86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
     env.ProgramFiles && path.join(env.ProgramFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
   ] },

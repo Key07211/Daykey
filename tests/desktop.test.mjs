@@ -93,7 +93,7 @@ test('openBrowserPage: a local page with a one-time marker, then the helper type
   const opened = await openBrowserPage({ browser: { ...BROWSERS.edge, file: 'msedge' }, binary: helper, dir, zh: false, platform: 'win32', spawnImpl });
   assert.equal(opened.status, 'opened');
   const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
-  assert.deepEqual([job.url, job.exe, job.marker], ['edge://settings/passwords', 'msedge.exe', opened.marker]);
+  assert.deepEqual([job.url, job.exe, job.marker], ['edge://settings/autofill/passwords', 'msedge.exe', opened.marker]);
   assert.ok(fs.readFileSync(opened.file, 'utf8').includes('Export passwords'));
 
   // The browser never came to the front: the caller falls back to the manual steps.

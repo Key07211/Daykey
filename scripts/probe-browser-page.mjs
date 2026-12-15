@@ -53,7 +53,7 @@ foreach ($edit in (Find ($type::Edit) 4)) {
 }
 $words = @()
 foreach ($kind in @($type::Text, $type::Button, $type::Hyperlink)) {
-  foreach ($element in (Find $kind 80)) { $name = ''; try { $name = $element.Current.Name } catch {}; if ($name -and $words -notcontains $name) { $words += $name } }
+  foreach ($element in (Find $kind 150)) { $name = ''; try { $name = $element.Current.Name } catch {}; if ($name -and $words -notcontains $name) { $words += $name } }
 }
 @{ bars = $bars; words = $words } | ConvertTo-Json -Compress -Depth 4
 `;
@@ -71,20 +71,31 @@ function readPage() {
   }
 }
 
+// Extra addresses to try, for finding out where a browser keeps a page: DAYKEY_PROBE_ALSO="edge=edge://a,edge=edge://b".
+const also = String(process.env.DAYKEY_PROBE_ALSO || '').split(',').map(item => item.trim()).filter(Boolean).map(item => {
+  const at = item.indexOf('=');
+  return { id: item.slice(0, at), url: item.slice(at + 1), extra: true };
+});
+
 let failed = false;
-for (const id of ['chrome', 'edge']) {
-  const browser = findBrowser(id);
-  if (!browser) { console.log(`${id}: not installed`); continue; }
+let shot = 0;
+for (const { id, url, extra } of [{ id: 'chrome' }, { id: 'edge' }, ...also]) {
+  const found = findBrowser(id);
+  if (!found) { console.log(`${id}: not installed`); continue; }
+  const browser = url ? { ...found, url } : found;
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), `daykey-probe-${id}-`));
   const result = await openBrowserPage({
     browser, binary, dir: path.join(out, `open-${id}`), zh: false,
     extraArgs: ['--no-first-run', '--no-default-browser-check', '--force-renderer-accessibility', `--user-data-dir=${profile}`],
   });
   await sleep(2500);
-  screenshot(path.join(out, `browser-${id}.png`));
+  screenshot(path.join(out, extra ? `browser-${id}-also-${++shot}.png` : `browser-${id}.png`));
   console.log(`${id}: ${JSON.stringify({ status: result.status, title: result.title, reason: result.reason, url: result.url })}`);
-  console.log(`${id} page: ${JSON.stringify(readPage())}`);
-  if (result.status !== 'opened') failed = true;
+  const page = readPage();
+  // "opened" only says the local page went away; the address bar says whether the browser kept the address.
+  const stayed = (page.bars || []).some(bar => String(bar.value).replace(/\/$/, '') === browser.url);
+  console.log(`${id} page: ${JSON.stringify({ stayed, ...page })}`);
+  if ((result.status !== 'opened' || !stayed) && !extra) failed = true;
   try { execFileSync('taskkill', ['/IM', browser.exe, '/F', '/T'], { stdio: 'ignore' }); } catch { /* already gone */ }
   await sleep(1500);
 }
