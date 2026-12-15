@@ -2,6 +2,8 @@
 
 [中文](README.md)
 
+[![Release](https://img.shields.io/github/v/release/Key07211/Daykey?label=release)](https://github.com/Key07211/Daykey/releases/latest) [![Downloads](https://img.shields.io/github/downloads/Key07211/Daykey/total)](https://github.com/Key07211/Daykey/releases) [![Build](https://img.shields.io/github/actions/workflow/status/Key07211/Daykey/windows.yml?branch=main&label=build)](https://github.com/Key07211/Daykey/actions/workflows/windows.yml) ![Windows](https://img.shields.io/badge/Windows-x64-0078D4)
+
 Daykey is a local password vault for Windows. Claude, Codex and Gemini can **use** your passwords and API keys through its MCP server without **reading** them: Daykey types a password into the field itself, or puts a key into the environment of a command, so the secret never enters the conversation and never reaches the model provider.
 
 Three looks, switchable at any time: A Torch dungeon (pixel chest), D Bank vault (pixel vault) and E Minimal.
