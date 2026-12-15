@@ -1,0 +1,93 @@
+{
+  "name": "daykey",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Daykey · 本地密码箱，让 Claude、Codex、Gemini 用密码而不读密码",
+  "main": "desktop/main.cjs",
+  "author": "Key07211",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "bridge:build": "node scripts/build-bridge.mjs",
+    "test": "node --test --test-concurrency=1 tests/*.test.mjs",
+    "desktop": "electron .",
+    "desktop:preview": "npm run build && npm run bridge:build && electron .",
+    "package:win": "npm run build && npm run bridge:build -- --target windows && electron-builder --win nsis portable --x64"
+  },
+  "dependencies": {
+    "hash-wasm": "^4.12.0"
+  },
+  "devDependencies": {
+    "@fontsource/fusion-pixel-10px-proportional-sc": "^5.2.0",
+    "@fontsource/fusion-pixel-12px-proportional-sc": "^5.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "electron": "^44.5.1",
+    "electron-builder": "^26.15.3",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "vite": "^7.1.0"
+  },
+  "build": {
+    "appId": "com.daykey.vault",
+    "productName": "Daykey",
+    "asar": true,
+    "directories": {
+      "output": "release",
+      "buildResources": "desktop/assets"
+    },
+    "files": [
+      "dist/**/*",
+      "core/**/*.cjs",
+      "desktop/**/*.cjs",
+      "desktop/**/*.ps1",
+      "desktop/assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/bin",
+        "to": "bin"
+      }
+    ],
+    "win": {
+      "executableName": "Daykey",
+      "artifactName": "Daykey-${version}-${arch}.${ext}",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "Daykey",
+      "artifactName": "Daykey-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Daykey-Portable-${version}.${ext}",
+      "requestExecutionLevel": "user"
+    },
+    "npmRebuild": false
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Key07211/Daykey.git"
+  }
+}

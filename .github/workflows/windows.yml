@@ -1,0 +1,164 @@
+name: Windows build and release
+
+# Every pull request and every push to main runs the tests (Node and Go), builds the Windows installer and
+# portable app, and starts the built app in smoke-test mode (DPAPI seal, named pipe, the real bridge, screenshots).
+# A push to main whose package.json version has no release yet publishes those files as release v<version>;
+# to release, bump the version and merge.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: bridge/go.mod
+          cache: false
+      - name: Read the version
+        id: version
+        run: |
+          $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+          if ($version -cnotmatch '\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\z') { throw "package.json version must be x.y.z, not $version" }
+          "version=$version" | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+      - name: Test the bridge
+        working-directory: bridge
+        run: |
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { throw 'go vet failed' }
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { throw 'Bridge tests failed' }
+      - name: Run tests
+        timeout-minutes: 15
+        run: |
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
+      - name: Build the installer and the portable app
+        run: |
+          npm run package:win -- --publish never
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+      - name: Start the built app in smoke-test mode
+        run: |
+          $out = Join-Path $pwd 'smoke'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $process = Start-Process -FilePath 'release/win-unpacked/Daykey.exe' -ArgumentList '--smoke-test', "`"$out/result.json`"" -PassThru
+          if (-not $process.WaitForExit(240000)) { $process.Kill(); throw 'The smoke test did not finish in 4 minutes' }
+          if (-not (Test-Path -LiteralPath "$out/result.json")) { throw 'The smoke test wrote no result' }
+          $result = Get-Content -LiteralPath "$out/result.json" -Raw | ConvertFrom-Json
+          foreach ($check in $result.checks) { Write-Host ("{0}  {1}  {2}" -f ($(if ($check.ok) { 'ok  ' } else { 'FAIL' })), $check.name, $check.detail) }
+          if (-not $result.ok) { throw 'The smoke test failed' }
+      - name: Write checksums
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $names = "Daykey-Setup-$version.exe", "Daykey-Portable-$version.exe"
+          $lines = foreach ($name in $names) {
+            "$((Get-FileHash -LiteralPath "release/$name" -Algorithm SHA256).Hash.ToLowerInvariant())  $name"
+          }
+          $lines | Set-Content -LiteralPath "release/SHA256SUMS-$version.txt" -Encoding ascii
+          Get-Content -LiteralPath "release/SHA256SUMS-$version.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: daykey-windows
+          path: |
+            release/Daykey-Setup-${{ steps.version.outputs.version }}.exe
+            release/Daykey-Portable-${{ steps.version.outputs.version }}.exe
+            release/SHA256SUMS-${{ steps.version.outputs.version }}.txt
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: daykey-smoke
+          path: smoke/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'Key07211/Daykey'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: daykey-release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Skip a version that is already released
+        id: check
+        run: |
+          if gh api "repos/$GH_REPO/git/ref/tags/v$VERSION" > /dev/null 2>&1; then
+            echo "v$VERSION is already released; bump the version in package.json to publish a new one."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v8
+        if: steps.check.outputs.publish == 'true'
+        with:
+          name: daykey-windows
+          path: release
+      - name: Publish the release
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          cat > notes.md <<EOF
+          Daykey $VERSION，Windows x64。
+
+          - **Daykey-Setup-$VERSION.exe**：安装版。
+          - **Daykey-Portable-$VERSION.exe**：免安装版，双击直接运行。
+
+          程序还没有签名，Windows 可能提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”。密码箱在 %APPDATA%\\Daykey，升级或卸载都不会删除；记得在“导入导出”里存一份加密备份。
+
+          ---
+
+          Daykey $VERSION for Windows x64.
+
+          - **Daykey-Setup-$VERSION.exe**: the installer.
+          - **Daykey-Portable-$VERSION.exe**: runs without installing.
+
+          The programs are not signed yet, so Windows may say "Windows protected your PC"; click "More info", then "Run anyway". The vault lives in %APPDATA%\\Daykey and is kept on upgrade or uninstall; save an encrypted backup under Import & export.
+          EOF
+          cp "release/Daykey-Setup-$VERSION.exe" release/Daykey-Setup.exe
+          cp "release/Daykey-Portable-$VERSION.exe" release/Daykey-Portable.exe
+          if gh release view "$tag" --json isDraft --jq .isDraft 2> /dev/null | grep -qx true; then gh release delete "$tag" --yes; fi
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Daykey $tag" --notes-file notes.md release/*
+          expected=$(ls release | wc -l)
+          uploaded=$(gh release view "$tag" --json assets --jq '.assets | length')
+          if [ "$uploaded" != "$expected" ]; then echo "Uploaded $uploaded of $expected files; the release stays a draft." >&2; exit 1; fi
+          gh release edit "$tag" --draft=false --latest
+          echo "Published $(gh release view "$tag" --json url --jq .url)"

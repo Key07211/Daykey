@@ -29,12 +29,14 @@ Tools:
 | Tool | What it does | Does the secret enter the conversation? |
 |---|---|---|
 | `daykey_list` | Search entries; returns refs, names, sites, user names | No |
-| `daykey_fill` | Types the user name and/or password into the focused field | No |
+| `daykey_fill` | Types the user name and/or password into the focused field and presses Enter by default (except a user-name-only step) | No |
 | `daykey_run` | Runs a command with secrets in environment variables; secrets in the output (also base64, URL-encoded and similar forms) become `[daykey:NAME]` | No |
 | `daykey_copy` | Copies to the clipboard for 30 seconds, kept out of Win+V history | No |
 | `daykey_propose` | Asks you to save a new entry; you type the secret in the panel, the agent gets the ref | No |
 | `daykey_read` | Returns the text. Only for entries you opened for reading; asks every time; marks the entry as exposed | **Yes** |
 | `daykey_status` | Running? Unlocked? | No |
+
+Daykey's MCP server carries built-in rules that every agent reads when it connects: never read, print or repeat a secret; after a fill, do not read the field or the form, just submit. The fill result repeats the reminder. Agents follow these rules; they are not a technical lock, since the page itself still holds what was typed.
 
 Every request opens a confirmation panel at the right edge of the screen. "Don’t ask again until it locks" covers only that agent, entry and action. Each entry can be closed to particular agents. Every request is written to the access log (encrypted, without secrets).
 
