@@ -2,13 +2,13 @@
 
 [English](README.en.md)
 
-Daykey 是一个只在本机运行的 Windows 密码箱。Claude、Codex、Gemini 可以通过它的 MCP **用**你的密码和 API 密钥，但**读不到**它们：密码由 Daykey 直接打进输入框，或者放进命令的环境变量，不会进入对话，也就不会被上传到模型服务商。
+Daykey 是一个只在本机运行的 Windows 密码箱。Claude、Codex、Gemini 可以通过它**用**你的密码和 API 密钥，但**读不到**它们：密码由 Daykey 直接打进输入框，或者放进命令的环境变量，不会进入对话，也就不会被上传到模型服务商。
 
 三套外观可以随时切换：A 火把地牢（像素宝箱）、D 银行金库（像素金库）、E 简约。
 
 ![三套外观轮流切换：火把地牢、银行金库、简约](docs/media/themes.webp)
 
-**Windows x64 · v0.1.0 · 中文 / English · 只存在本机**
+**Windows x64 · v0.2.0 · 中文 / English · 只存在本机**
 
 ## 下载
 
@@ -22,22 +22,29 @@ Daykey 是一个只在本机运行的 Windows 密码箱。Claude、Codex、Gemin
 - **加密**：主密码经 Argon2id（64 MB 内存、3 轮）派生出密钥，用来解开一把随机的密码箱密钥；整个密码箱（条目和取用记录）用 AES-256-GCM 加密。在 Windows 上，整个文件外面再用 DPAPI 封一层，拷到别的电脑或别的 Windows 账户上，即使知道主密码也打不开。加密备份（.dkv）不带这一层，换电脑时用主密码导入。
 - **上锁**：每次开机都要输入主密码。解锁后保持 12 小时（可改为 1、4、8、24 小时），按真实时间计算，电脑睡眠也算在内。需要解锁时，面板会从屏幕右边滑出来。
 - **主密码只在你脑子里**：Daykey 不保存它，忘了就打不开，没有找回办法。请定期存加密备份。
-- **不碰浏览器的密码库**：一键导入是打开浏览器自己的导出页面，由你点导出；Daykey 只读你导出的文件，导入后删掉这个明文文件。
+- **不碰浏览器的密码库**：一键导入是打开浏览器并直接跳到它自己的密码设置页，由你点导出；Daykey 只读你导出的文件，导入后删掉这个明文文件。
 
 ## agent 怎么用密码
 
-在「连接 agent」页点一下，Daykey 会把自己加进对应的配置：
+在「连接 agent」页点一下就连上。有两种连法：
+
+- **按需（默认）**：Daykey 在 agent 的技能文件夹里放一个 `daykey` 技能。agent 平时只带着一句说明；要用密码时才运行一次 `daykey-bridge do …`，问完 Daykey 就退出。平时没有进程，没有连接，工具说明也不占对话。Claude Code、Codex、Gemini CLI 都支持。
+- **常驻（MCP）**：把 Daykey 写成 MCP 服务器。agent 每开一个窗口就启动一个桥进程并一直留着，7 个工具的说明进每段对话；桥只有在调用时才去连 Daykey。Claude Desktop 不读技能文件夹，只能用这种。
+
+连上一种会自动去掉另一种，随时可以在卡片上切换。
 
 ![「连接 agent」页：Claude Code、Claude Desktop、Codex、Gemini CLI 各一张卡片](docs/media/agents.webp)
 
-| agent | 写到哪里 |
-|---|---|
-| Claude Code | `claude mcp add --scope user`（所有项目都能用） |
-| Claude Desktop | `claude_desktop_config.json`（含 Microsoft Store 版的目录），重启生效 |
-| Codex | `~/.codex/config.toml` 的 `[mcp_servers.daykey]`，命令行、IDE 插件和桌面版共用 |
-| Gemini CLI | `~/.gemini/settings.json` 的 `mcpServers`，不设 `trust`，Gemini 自己也会先问你 |
+| agent | 按需（技能） | 常驻（MCP） |
+|---|---|---|
+| Claude Code | `~/.claude/skills/daykey/SKILL.md` | `claude mcp add --scope user`（所有项目都能用） |
+| Claude Desktop | 不支持 | `claude_desktop_config.json`（含 Microsoft Store 版的目录），重启生效 |
+| Codex | `~/.codex/skills/daykey/SKILL.md`，命令行、IDE 插件和桌面版共用 | `~/.codex/config.toml` 的 `[mcp_servers.daykey]` |
+| Gemini CLI | `~/.gemini/skills/daykey/SKILL.md`，第一次用时 Gemini 会先问你 | `~/.gemini/settings.json` 的 `mcpServers`，不设 `trust` |
 
-agent 能用的工具：
+按需时 agent 运行的命令和 MCP 工具一一对应，例如 `daykey-bridge do claude list query=github`、`daykey-bridge do claude fill ref=条目编号`、`daykey-bridge do codex run -e OPENAI_API_KEY -- python app.py`。
+
+agent 能用的工具（按需时去掉 `daykey_` 前缀就是命令名）：
 
 | 工具 | 做什么 | 密码会进对话吗 |
 |---|---|---|
@@ -49,7 +56,7 @@ agent 能用的工具：
 | `daykey_read` | 读原文。只对你打开了「允许读明文」的条目有效，每次都问，读过的条目标为「已外露」 | **会** |
 | `daykey_status` | 是否在运行、是否解锁 | 不会 |
 
-Daykey 的 MCP 自带一段规则，agent 连上时就会读到：不许读、打印或复述密码，代填后不许回头读输入框或表单，直接提交。代填的返回结果里也会再提醒一次。这是 agent 会遵守的规则，不是技术上的锁：密码打进网页后，网页本身仍然拿着它。
+两种连法都自带一段规则（MCP 的内置说明，或者技能文件），agent 一用 Daykey 就会读到：不许读、打印或复述密码，代填后不许回头读输入框或表单，直接提交。代填的返回结果里也会再提醒一次。这是 agent 会遵守的规则，不是技术上的锁：密码打进网页后，网页本身仍然拿着它。
 
 ![屏幕右边的确认面板：Claude Code 要填 GitHub 的密码（火把地牢）、Codex 要带着 OpenAI 密钥运行命令（银行金库）、密码箱上锁时的解锁面板（简约）](docs/media/panels.webp)
 
@@ -69,7 +76,9 @@ daykey-bridge run -e GEMINI_API_KEY -- gemini
 
 ## 导入和合并
 
-支持 Chrome、Edge、Google 密码管理器、Firefox、Safari、Bitwarden（CSV / JSON）、1Password、LastPass、KeePass（CSV）导出的文件，自己做的表格（列名中英文都行，认不出时让你指定每一列），`.env` 文件（变成 API 密钥），以及 Daykey 加密备份。
+一键导入会直接打开各家的密码设置页：Google 密码管理器是网页；Chrome 和 Edge 的设置页（`chrome://password-manager/settings`、`edge://settings/autofill/passwords`）浏览器不接受从命令行打开，所以 Daykey 先打开一个本地小页面，等它出现在最前面后替你在地址栏输入这个地址。如果没跳过去，那个小页面上写着手动步骤。
+
+从文件导入支持 Chrome、Edge、Google 密码管理器、Firefox、Safari、Bitwarden（CSV / JSON）、1Password、LastPass、KeePass（CSV）导出的文件，自己做的表格（列名中英文都行，认不出时让你指定每一列），`.env` 文件（变成 API 密钥），以及 Daykey 加密备份。
 
 重复项的规则：
 

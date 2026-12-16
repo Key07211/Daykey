@@ -19,7 +19,7 @@ const { generatePassword } = require('../core/generate.cjs');
 const { randomToken } = require('../core/crypto.cjs');
 const { createSettings } = require('./settings.cjs');
 const { createAskQueue } = require('./ask-queue.cjs');
-const { createTyper, createClipboard, installBridge, findBrowser, watchDownloads } = require('./helpers.cjs');
+const { createTyper, createClipboard, installBridge, findBrowser, openBrowserPage, watchDownloads } = require('./helpers.cjs');
 
 const VERSION = require('../package.json').version;
 const WIN = process.platform === 'win32';
@@ -367,6 +367,7 @@ function startGuided(target) {
   if (guided) guided.watcher.stop();
   const downloads = app.getPath('downloads');
   if (target === 'google') {
+    // A web address: the default browser goes straight to Google Password Manager's settings, where Export is.
     shell.openExternal('https://passwords.google.com/options?ep=1');
   } else {
     const browser = findBrowser(target);
@@ -375,7 +376,12 @@ function startGuided(target) {
       error.code = 'no-browser';
       throw error;
     }
-    spawn(browser.file, [browser.url], { detached: true, stdio: 'ignore' }).unref();
+    // The browser's own settings page cannot be given on the command line: see openBrowserPage.
+    openBrowserPage({ browser, binary: bridge.path, dir: path.join(userData, 'open'), zh: settings.get().language !== 'en' })
+      .catch(error => ({ status: 'manual', url: browser.url, reason: error.message }))
+      .then(result => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('import:guided-page', { target, status: result.status, url: result.url, how: browser.how });
+      });
   }
   const watcher = watchDownloads({
     dir: downloads,
@@ -512,9 +518,9 @@ function registerIpc() {
 
   handle('log:list', 'main', () => { needOpen(); return vault.logs().slice(0, 500); });
   handle('agents:status', 'main', () => agents.status());
-  handle('agents:connect', 'main', async ({ id }) => {
+  handle('agents:connect', 'main', async ({ id, mode }) => {
     if (!bridge.path) throw new Error(bridge.error || 'The bridge is not installed.');
-    return agents.connect(id);
+    return agents.connect(id, mode === 'mcp' ? 'mcp' : 'skill');
   });
   handle('agents:disconnect', 'main', ({ id }) => agents.disconnect(id));
   handle('bridge:info', 'main', () => ({ path: bridge.path, error: bridge.error || null, quoted: bridge.path ? cmdQuote(bridge.path) : null }));
@@ -579,6 +585,8 @@ async function boot() {
   agents = createAgents({
     home: os.homedir(), appData: app.getPath('appData'), localAppData: process.env.LOCALAPPDATA, bridgePath: bridge.path || bridgeTarget(), exec, which,
   });
+  // Skills written by an earlier version name the bridge and its commands: keep them current.
+  if (bridge.path) { try { agents.refreshSkills(); } catch { /* shown as "changed" on the agents page */ } }
   registerIpc();
   await startPipe();
 

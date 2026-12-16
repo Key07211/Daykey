@@ -16,3 +16,8 @@ func clipCLI() int {
 	fmt.Fprintln(os.Stderr, "unsupported")
 	return 5
 }
+
+func navCLI() int {
+	fmt.Fprintln(os.Stderr, "unsupported")
+	return 5
+}

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 	"unicode/utf16"
@@ -28,6 +30,10 @@ var (
 	procGlobalUnlock             = kernel32.NewProc("GlobalUnlock")
 	procGlobalFree               = kernel32.NewProc("GlobalFree")
 	procMoveMemory               = kernel32.NewProc("RtlMoveMemory")
+	procGetWindowTextW           = user32.NewProc("GetWindowTextW")
+	procOpenProcess              = kernel32.NewProc("OpenProcess")
+	procCloseHandle              = kernel32.NewProc("CloseHandle")
+	procQueryFullProcessImageNam = kernel32.NewProc("QueryFullProcessImageNameW")
 )
 
 const (
@@ -36,6 +42,10 @@ const (
 	keyeventfUnicod = 0x0004
 	vkTab           = 0x09
 	vkReturn        = 0x0D
+	vkControl       = 0x11
+	vkDelete        = 0x2E
+	vkL             = 0x4C
+	processQueryLim = 0x1000
 	cfUnicodeText   = 13
 	gmemMoveable    = 0x0002
 )
@@ -197,5 +207,112 @@ func clipCLI() int {
 	setClipboard(registerFormat("ExcludeClipboardContentFromMonitorProcessing"), zero)
 	setClipboard(registerFormat("CanIncludeInClipboardHistory"), zero)
 	setClipboard(registerFormat("CanUploadToCloudClipboard"), zero)
+	return 0
+}
+
+// foregroundWindow returns the title of the window that has focus and the file name of the program that owns it.
+func foregroundWindow() (title, exe string, ok bool) {
+	hwnd, _, _ := procGetForegroundWindow.Call()
+	if hwnd == 0 {
+		return "", "", false
+	}
+	buffer := make([]uint16, 512)
+	n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)))
+	title = syscall.UTF16ToString(buffer[:n])
+	var pid uint32
+	procGetWindowThreadProcessID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	if handle, _, _ := procOpenProcess.Call(processQueryLim, 0, uintptr(pid)); handle != 0 {
+		defer procCloseHandle.Call(handle)
+		image := make([]uint16, 1024)
+		size := uint32(len(image))
+		if r, _, _ := procQueryFullProcessImageNam.Call(handle, 0, uintptr(unsafe.Pointer(&image[0])), uintptr(unsafe.Pointer(&size))); r != 0 {
+			exe = filepath.Base(syscall.UTF16ToString(image[:size]))
+		}
+	}
+	return title, exe, true
+}
+
+type navJob struct {
+	URL    string `json:"url"`
+	Exe    string `json:"exe"`
+	Marker string `json:"marker"`
+	WaitMs int    `json:"waitMs"`
+}
+
+type navResult struct {
+	Status string `json:"status"`
+	Title  string `json:"title"`
+	Exe    string `json:"exe,omitempty"`
+}
+
+// navCLI: browsers refuse their own pages (chrome://, edge://) on the command line, so Daykey opens a small local
+// page whose title holds a one-time marker and, once that very tab is in front, types the address into the address
+// bar: Ctrl+L, the address, Delete (drops any suggested ending), Enter. Nothing is typed unless the window in front
+// belongs to the expected browser and shows the marker. The address is not a secret.
+func navCLI() int {
+	var job navJob
+	if err := json.NewDecoder(os.Stdin).Decode(&job); err != nil || job.URL == "" || job.Exe == "" || job.Marker == "" {
+		fmt.Fprintln(os.Stderr, "bad-job")
+		return 2
+	}
+	if job.WaitMs <= 0 {
+		job.WaitMs = 15000
+	}
+	report := func(result navResult) {
+		text, _ := json.Marshal(result)
+		fmt.Println(string(text))
+	}
+	inFront := func() (string, string, bool) {
+		title, exe, ok := foregroundWindow()
+		return title, exe, ok && strings.EqualFold(exe, job.Exe) && strings.Contains(title, job.Marker)
+	}
+	deadline := time.Now().Add(time.Duration(job.WaitMs) * time.Millisecond)
+	for {
+		title, exe, ready := inFront()
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			report(navResult{Status: "not-in-front", Title: title, Exe: exe})
+			return 3
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	// Let the page settle, then make sure it is still the one in front before the first key.
+	time.Sleep(400 * time.Millisecond)
+	if title, exe, ready := inFront(); !ready {
+		report(navResult{Status: "not-in-front", Title: title, Exe: exe})
+		return 3
+	}
+	chord := []input{
+		{inputType: inputKeyboard, ki: keyboardInput{wVk: vkControl}},
+		{inputType: inputKeyboard, ki: keyboardInput{wVk: vkL}},
+		{inputType: inputKeyboard, ki: keyboardInput{wVk: vkL, dwFlags: keyeventfKeyUp}},
+		{inputType: inputKeyboard, ki: keyboardInput{wVk: vkControl, dwFlags: keyeventfKeyUp}},
+	}
+	if err := send(chord); err != nil {
+		report(navResult{Status: "blocked"})
+		return 4
+	}
+	time.Sleep(250 * time.Millisecond)
+	if err := unicodeText(job.URL); err != nil {
+		report(navResult{Status: "blocked"})
+		return 4
+	}
+	time.Sleep(120 * time.Millisecond)
+	send(key(vkDelete))
+	time.Sleep(60 * time.Millisecond)
+	send(key(vkReturn))
+	// The marker leaves the title once the browser has gone to the new page.
+	for end := time.Now().Add(6 * time.Second); time.Now().Before(end); {
+		time.Sleep(200 * time.Millisecond)
+		title, exe, ok := foregroundWindow()
+		if ok && !strings.Contains(title, job.Marker) {
+			report(navResult{Status: "opened", Title: title, Exe: exe})
+			return 0
+		}
+	}
+	title, exe, _ := foregroundWindow()
+	report(navResult{Status: "typed", Title: title, Exe: exe})
 	return 0
 }

@@ -94,6 +94,11 @@ async function run(ctx) {
       const replies = mcp.stdout.trim().split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return {}; } });
       const list = replies.find(reply => reply.id === 3)?.result;
       check('MCP tools/list', replies.find(reply => reply.id === 2)?.result?.tools?.length === 7, mcp.stderr);
+      // 按需连接: the same request as one short process, the way an agent with the Daykey skill makes it.
+      const once = await runBridge(bridge.path, ['do', 'codex', 'list', 'query=openai'], env);
+      let listed = null;
+      try { listed = JSON.parse(once.stdout); } catch { /* reported below */ }
+      check('on demand: one request per process, refs only', once.code === 0 && listed?.entries?.[0]?.ref === key.id && !once.stdout.includes('SMOKESECRET'), once.stdout.slice(0, 300) || once.stderr);
       check('MCP daykey_list returns refs only', list?.structuredContent?.entries?.[0]?.ref === key.id && !mcp.stdout.includes('SMOKESECRET'), mcp.stdout.slice(0, 300));
     }
 
@@ -116,6 +121,11 @@ async function run(ctx) {
       await vault.unlock(MASTER);
       afterUnlock();
       check(`unlock request answered (${theme})`, (await unlocking) === true);
+    }
+    // The other pages, for a person to look at.
+    for (const [index, name] of [[1, 'import'], [2, 'agents']]) {
+      await main.webContents.executeJavaScript(`document.querySelectorAll('nav.tabs button')[${index}]?.click()`);
+      await capture(main, path.join(outDir, `page-${name}.png`));
     }
     check('main window rendered', Boolean(getMain()) && !getMain().isDestroyed());
   } catch (error) {

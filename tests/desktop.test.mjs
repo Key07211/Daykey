@@ -5,7 +5,7 @@ import path from 'node:path';
 import { require, tempDir } from './helpers.mjs';
 
 const { createAskQueue } = require('../desktop/ask-queue.cjs');
-const { installBridge, watchDownloads } = require('../desktop/helpers.cjs');
+const { installBridge, watchDownloads, openBrowserPage, BROWSERS } = require('../desktop/helpers.cjs');
 const { createSettings } = require('../desktop/settings.cjs');
 
 test('ask queue: unlocks first, one at a time, timeouts say no, lock refuses waiting requests', async t => {
@@ -65,6 +65,41 @@ test('watchDownloads picks up a finished password CSV and ignores other files', 
   fs.writeFileSync(path.join(dir, 'report.csv'), 'a,b,c\n1,2,3\n');
   fs.writeFileSync(path.join(dir, 'Chrome Passwords.csv'), 'name,url,username,password,note\nA,https://a.com,u,p,\n');
   assert.equal(path.basename(await found), 'Chrome Passwords.csv');
+});
+
+test('openBrowserPage: a local page with a one-time marker, then the helper types the browser\'s own address', async t => {
+  const dir = tempDir(t);
+  const spawned = [];
+  const spawnImpl = (file, args) => { spawned.push([file, ...args]); return { unref() {}, on() {} }; };
+  const browser = { ...BROWSERS.chrome, file: 'C:\\Chrome\\chrome.exe' };
+
+  // Without the helper (not Windows): the page itself tells the user what to do.
+  const manual = await openBrowserPage({ browser, binary: null, dir, zh: true, platform: 'linux', spawnImpl });
+  assert.equal(manual.status, 'manual');
+  assert.equal(manual.url, 'chrome://password-manager/settings');
+  assert.match(manual.marker, /^Daykey-[0-9a-f]{6}$/);
+  // The browser gets a file address it accepts, never the chrome:// one it would drop.
+  assert.equal(spawned[0][0], 'C:\\Chrome\\chrome.exe');
+  assert.match(spawned[0][1], /^file:\/\/.*open-passwords\.html$/);
+  const html = fs.readFileSync(manual.file, 'utf8');
+  assert.ok(html.includes(`<title>${manual.marker} · `));
+  assert.ok(html.includes('chrome://password-manager/settings'));
+  assert.ok(html.includes('导出密码'));
+
+  if (process.platform === 'win32') return; // the stand-in helper below is a shell script
+  const helper = path.join(dir, 'helper.sh');
+  const jobFile = path.join(dir, 'job.json');
+  fs.writeFileSync(helper, `#!/bin/sh\ncat > "${jobFile}"\necho '{"status":"opened","title":"Password Manager"}'\n`, { mode: 0o755 });
+  const opened = await openBrowserPage({ browser: { ...BROWSERS.edge, file: 'msedge' }, binary: helper, dir, zh: false, platform: 'win32', spawnImpl });
+  assert.equal(opened.status, 'opened');
+  const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
+  assert.deepEqual([job.url, job.exe, job.marker], ['edge://settings/autofill/passwords', 'msedge.exe', opened.marker]);
+  assert.ok(fs.readFileSync(opened.file, 'utf8').includes('Export passwords'));
+
+  // The browser never came to the front: the caller falls back to the manual steps.
+  fs.writeFileSync(helper, `#!/bin/sh\ncat > /dev/null\necho '{"status":"not-in-front","title":"Inbox"}'\nexit 3\n`, { mode: 0o755 });
+  const missed = await openBrowserPage({ browser, binary: helper, dir, platform: 'win32', spawnImpl });
+  assert.deepEqual([missed.status, missed.reason], ['manual', 'not-in-front']);
 });
 
 test('settings keep only known values', t => {

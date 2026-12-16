@@ -51,9 +51,12 @@ export function ImportView({ state }) {
   const [error, setError] = useState('');
   const [over, setOver] = useState(false);
   const [exporting, setExporting] = useState(null);
+  const [page, setPage] = useState(null);
   const [toast, toastView] = useToast();
 
+  useEffect(() => on('import:guided-page', setPage), []);
   useEffect(() => on('import:guided-done', done => {
+    setPage(null);
     if (done.error) setError(done.error);
     else setResult({ format: { label: done.target === 'edge' ? 'Edge' : done.target === 'google' ? 'Google' : 'Chrome' }, summary: done.summary });
     if (done.deleted) toast(t('已删除下载文件夹里的明文 CSV', 'The plain-text CSV was deleted from Downloads'));
@@ -82,6 +85,7 @@ export function ImportView({ state }) {
 
   async function guided(target) {
     setError('');
+    setPage(null);
     try { await call('import:guided', { target }); } catch (caught) { setError(errorText(caught, t)); }
   }
 
@@ -97,14 +101,26 @@ export function ImportView({ state }) {
       <section className="card col" aria-labelledby="oneclick">
         <div className="head" id="oneclick">{t('一键导入 Google 和 Microsoft 的密码', 'Bring in Google and Microsoft passwords')}</div>
         <div className="muted">
-          {t('Daykey 会打开浏览器自己的密码页面。你点「导出密码」（浏览器会让你输一次 Windows 密码），存到「下载」文件夹就行：Daykey 发现文件后自动导入、合并重复项，然后删掉这个明文文件。Daykey 不会直接去读浏览器的密码库。',
-            'Daykey opens the browser’s own password page. Click Export passwords (the browser asks for your Windows password) and save to Downloads: Daykey picks the file up, imports and merges it, then deletes the plain-text file. Daykey never reads the browser’s password store itself.')}
+          {t('Daykey 会打开浏览器并直接跳到它的密码设置页（跳转的几秒内请不要点别的窗口）。你点「导出密码」（浏览器会让你输一次 Windows 密码），存到「下载」文件夹就行：Daykey 发现文件后自动导入、合并重复项，然后删掉这个明文文件。Daykey 不会直接去读浏览器的密码库。',
+            'Daykey opens the browser and takes it straight to its password settings (do not click another window for the few seconds this takes). Click Export passwords (the browser asks for your Windows password) and save to Downloads: Daykey picks the file up, imports and merges it, then deletes the plain-text file. Daykey never reads the browser’s password store itself.')}
         </div>
         <div className="row-flex wrap">
           <button type="button" className="btn primary" disabled={Boolean(waiting)} onClick={() => guided('google')}>{t('Google 密码管理器', 'Google Password Manager')}</button>
           <button type="button" className="btn" disabled={Boolean(waiting)} onClick={() => guided('chrome')}>Chrome</button>
           <button type="button" className="btn" disabled={Boolean(waiting)} onClick={() => guided('edge')}>{t('Edge（Microsoft 账户）', 'Edge (Microsoft account)')}</button>
         </div>
+        {waiting && page && page.status !== 'manual' && (
+          <div className="notice">{page.how
+            ? t(`浏览器已经在密码设置页了：${page.how[0]}，存到「下载」文件夹。`, `The browser is on its password settings: ${page.how[1]}, and save to Downloads.`)
+            : t('浏览器已经在密码设置页了：点「导出密码」，存到「下载」文件夹。', 'The browser is on its password settings: choose Export passwords and save to Downloads.')}</div>
+        )}
+        {waiting && page && page.status === 'manual' && (
+          <div className="notice warn row-flex wrap">
+            <span className="grow">{t('没能自动跳到密码设置页。在刚打开的浏览器窗口里按 Ctrl+L，粘贴这个地址再按回车：', 'The browser did not go to its password settings by itself. In the window that just opened, press Ctrl+L, paste this address and press Enter:')}
+              {' '}<span className="mono">{page.url}</span></span>
+            <button type="button" className="btn small" onClick={() => navigator.clipboard.writeText(page.url).then(() => toast(t('地址已复制', 'Address copied')))}>{t('复制地址', 'Copy the address')}</button>
+          </div>
+        )}
         {waiting && (
           <div className="notice row-flex">
             <span className="grow">{t('正在等「下载」文件夹里出现导出的 CSV（最多 10 分钟）…', 'Waiting for the exported CSV in Downloads (up to 10 minutes)…')}</span>
