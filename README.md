@@ -4,11 +4,11 @@
 
 Daykey 是一个只在本机运行的 Windows 密码箱。Claude、Codex、Gemini 可以通过它**用**你的密码和 API 密钥，但**读不到**它们：密码由 Daykey 直接打进输入框，或者放进命令的环境变量，不会进入对话，也就不会被上传到模型服务商。
 
-三套外观可以随时切换：A 火把地牢（像素宝箱）、D 银行金库（像素金库）、E 简约。
+界面是一套毛玻璃外观：标题栏、侧栏和右侧面板是半透明的玻璃，列表和文字放在不透明的底上，保证看得清。浅色和深色跟随系统，也可以在设置里固定。
 
-![三套外观轮流切换：火把地牢、银行金库、简约](docs/media/themes.webp)
+![主窗口，浅色和深色轮流显示](docs/media/looks.webp)
 
-**Windows x64 · v0.2.0 · 中文 / English · 只存在本机**
+**Windows x64 · v0.3.0 · 中文 / English · 只存在本机**
 
 ## 下载
 
@@ -58,7 +58,7 @@ agent 能用的工具（按需时去掉 `daykey_` 前缀就是命令名）：
 
 两种连法都自带一段规则（MCP 的内置说明，或者技能文件），agent 一用 Daykey 就会读到：不许读、打印或复述密码，代填后不许回头读输入框或表单，直接提交。代填的返回结果里也会再提醒一次。这是 agent 会遵守的规则，不是技术上的锁：密码打进网页后，网页本身仍然拿着它。
 
-![屏幕右边的确认面板：Claude Code 要填 GitHub 的密码（火把地牢）、Codex 要带着 OpenAI 密钥运行命令（银行金库）、密码箱上锁时的解锁面板（简约）](docs/media/panels.webp)
+![屏幕右边的面板：Claude Code 要填 GitHub 的密码、Codex 要带着 OpenAI 密钥运行命令（深色）、密码箱上锁时的解锁面板](docs/media/panels.webp)
 
 每个请求都会在屏幕右边弹出确认面板。可以选「上锁前不再问」，只对这个 agent、这个条目、这个动作有效。每个条目可以单独设置哪些 agent 能用它。所有请求都记在「取用记录」里（加密保存，不含密码）。
 
@@ -101,9 +101,9 @@ cd bridge && go test ./...
 npm run package:win      # Windows 安装版和免安装版，输出到 release/
 ```
 
-`--smoke-test <结果.json>` 会用一个临时目录启动真实程序：建密码箱、检查 DPAPI 封装、通过真实的桥做一次 MCP 会话，并把三套主题的主窗口和面板截图存到结果旁边。CI 每次都会在 Windows 上跑一遍。README 里的图也来自真实程序，条目都是编出来的示例。
+`--smoke-test <结果.json>` 会用一个临时目录启动真实程序：建密码箱、检查 DPAPI 封装、通过真实的桥做一次 MCP 会话，并把主窗口和面板的浅色、深色截图存到结果旁边。CI 每次都会在 Windows 上跑一遍。README 里的图也来自真实程序，条目都是编出来的示例。
 
-像素精灵图由 `tools/sprites/` 里的脚本生成。像素字体是 Fusion Pixel（SIL Open Font License）。
+图标的原图是 `desktop/assets/icon.svg`。界面用系统自带的字体。
 
 ## 还没做的
 

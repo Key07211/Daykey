@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { call, on } from '../api.js';
 import { useT, errorText, timeLeft } from '../i18n.js';
+import { TIERS } from '../words.js';
 
 // The app's state, refreshed whenever the main process says something changed.
 export function useAppState() {
@@ -31,59 +32,50 @@ export function useToast() {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setMessage(null), 3200);
   }, []);
-  const view = message ? <div className="toast px" role="status">{message}</div> : null;
+  const view = message ? <div className="toast" role="status">{message}</div> : null;
   return [show, view];
 }
 
-export function Sprite({ src, className, alt = '' }) {
-  if (!src) return null;
-  return <img src={src} className={className} alt={alt} draggable="false" />;
-}
+const ICONS = {
+  key: <><circle cx="8" cy="12" r="4" /><path d="M12 12h9M18 12v3M21 12v2" /></>,
+  lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
+  open: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 7.5-2" /></>,
+  import: <><path d="M12 4v10M8 10l4 4 4-4" /><path d="M5 17v2h14v-2" /></>,
+  agents: <><path d="M9 3v5M15 3v5" /><path d="M7 8h10v3a5 5 0 0 1-10 0z" /><path d="M12 16v5" /></>,
+  log: <><path d="M8 7h12M8 12h12M8 17h12" /><path d="M4 7h.01M4 12h.01M4 17h.01" /></>,
+  settings: <><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></>,
+  minimize: <path d="M6 12h12" />,
+  close: <path d="M7 7l10 10M17 7L7 17" />,
+};
 
-// The minimal theme's line icons.
 export function LineIcon({ kind = 'key', size = 18 }) {
-  const paths = {
-    key: <><circle cx="8" cy="12" r="4" /><path d="M12 12h9M18 12v3M21 12v2" /></>,
-    lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
-    open: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 7.5-2" /></>,
-  };
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {paths[kind]}
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {ICONS[kind]}
     </svg>
   );
 }
 
-export function TierBadge({ theme, lang, entry }) {
+// Strength as four small bars; a weak one is amber. API keys carry a label instead.
+export function TierBadge({ lang, entry }) {
   const t = useT();
-  const tierIndex = entry.tier ?? 0;
-  const label = theme.words.tiers[tierIndex][lang === 'en' ? 1 : 0];
-  if (entry.kind === 'apikey' && theme.pixel) return null;
-  if (!theme.pixel) {
-    if (entry.kind === 'apikey') return <span className="flag">{t('API 密钥', 'API key')}</span>;
-    const score = entry.health?.score ?? 0;
-    return (
-      <span className={`bars4${score <= 1 ? ' weak' : ''}`} title={label} aria-label={label}>
-        {[1, 2, 3, 4].map(level => <i key={level} className={Math.max(1, score) >= level ? 'on' : ''} />)}
-      </span>
-    );
-  }
-  return <span className={`badge tier-${tierIndex}`}>{label}</span>;
+  if (entry.kind === 'apikey') return <span className="flag">{t('API 密钥', 'API key')}</span>;
+  const label = TIERS[entry.tier ?? 0][lang === 'en' ? 1 : 0];
+  const score = entry.health?.score ?? 0;
+  return (
+    <span className={`bars4${score <= 1 ? ' weak' : ''}`} title={label} aria-label={label}>
+      {[1, 2, 3, 4].map(level => <i key={level} className={Math.max(1, score) >= level ? 'on' : ''} />)}
+    </span>
+  );
 }
 
-// 12 segments for the pixel themes (one per hour of a 12-hour session), a thin line for the minimal one.
+// How much of the unlocked time is left, as a thin line that turns amber near the end.
 export function TimerBar({ locksAt, hours = 12 }) {
   const left = timeLeft(locksAt, (a) => a);
-  const total = hours * 3600e3;
-  const fraction = Math.max(0, Math.min(1, (left.ms || 0) / total));
-  const segments = 12;
-  const lit = Math.ceil(fraction * segments);
+  const fraction = Math.max(0, Math.min(1, (left.ms || 0) / (hours * 3600e3)));
   return (
-    <div className="bar" aria-hidden="true">
+    <div className={`bar${fraction < 0.2 ? ' low' : ''}`} aria-hidden="true">
       <div className="fill" style={{ width: `${fraction * 100}%` }} />
-      {Array.from({ length: segments }, (_, index) => (
-        <span key={index} className={index < lit ? (index === lit - 1 && fraction < 0.2 ? 'low' : 'on') : ''} />
-      ))}
     </div>
   );
 }
@@ -107,7 +99,7 @@ export function MasterPrompt({ title, body, confirmLabel, onConfirm, onCancel })
   }
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-label={title}>
-      <form className="dialog px" onSubmit={submit}>
+      <form className="dialog" onSubmit={submit}>
         <div className="head">{title}</div>
         {body && <div className="muted">{body}</div>}
         <label className="label" htmlFor="master-prompt">{t('主密码', 'Master password')}</label>
@@ -126,7 +118,7 @@ export function Confirm({ title, body, confirmLabel, danger, onConfirm, onCancel
   const t = useT();
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="dialog px">
+      <div className="dialog">
         <div className="head">{title}</div>
         {body && <div className="muted">{body}</div>}
         <div className="row-flex">
@@ -138,8 +130,6 @@ export function Confirm({ title, body, confirmLabel, danger, onConfirm, onCancel
   );
 }
 
-export function EntryIcon({ theme, entry }) {
-  if (!theme.pixel) return <span className="icon-box" aria-hidden="true">{(entry.title || '?').slice(0, 1).toUpperCase()}</span>;
-  const src = entry.health?.reused || entry.health?.exposed ? theme.sprites.alert : theme.sprites[entry.kind] || theme.sprites.login;
-  return <span className="icon-box"><Sprite src={src} /></span>;
+export function EntryIcon({ entry }) {
+  return <span className="icon-box" aria-hidden="true">{(entry.title || '?').slice(0, 1).toUpperCase()}</span>;
 }

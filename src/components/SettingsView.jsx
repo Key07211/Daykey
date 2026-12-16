@@ -3,10 +3,10 @@ import { call } from '../api.js';
 import { useT, errorText } from '../i18n.js';
 import { useToast } from './shared.jsx';
 
-const THEMES = [
-  ['dungeon', 'A 火把地牢', 'A Torch dungeon', ['#120d16', '#241c2c', '#f6c63c', '#f0762b']],
-  ['bank', 'D 银行金库', 'D Bank vault', ['#143d30', '#1f6b4f', '#f6efdf', '#dba640']],
-  ['minimal', 'E 简约', 'E Minimal', ['#ecebe7', '#fafaf8', '#d6d5cf', '#1c1c1a']],
+const APPEARANCES = [
+  ['system', '跟随系统', 'Follow Windows'],
+  ['light', '浅色', 'Light'],
+  ['dark', '深色', 'Dark'],
 ];
 
 function ChangeMaster({ toast }) {
@@ -51,12 +51,9 @@ export function SettingsView({ state }) {
     <div className="col" style={{ gap: 20 }}>
       <section className="card col" aria-labelledby="look">
         <div className="head" id="look">{t('外观', 'Look')}</div>
-        <div className="row-flex wrap" role="radiogroup" aria-labelledby="look">
-          {THEMES.map(([id, zh, en, colors]) => (
-            <button key={id} type="button" role="radio" aria-checked={settings.theme === id} className={`theme-card card${settings.theme === id ? ' active' : ''}`} style={{ width: 200 }} onClick={() => set({ theme: id })}>
-              <span className="swatches">{colors.map(color => <span key={color} style={{ background: color }} />)}</span>
-              <span>{t(zh, en)}</span>
-            </button>
+        <div className="choice" role="radiogroup" aria-labelledby="look">
+          {APPEARANCES.map(([id, zh, en]) => (
+            <button key={id} type="button" role="radio" aria-checked={settings.appearance === id} className="btn" onClick={() => set({ appearance: id })}>{t(zh, en)}</button>
           ))}
         </div>
       </section>

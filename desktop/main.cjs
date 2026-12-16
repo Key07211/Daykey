@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const {
-  app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, powerMonitor, safeStorage, dialog, shell, clipboard,
+  app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, nativeTheme, screen, powerMonitor, safeStorage, dialog, shell, clipboard,
 } = require('electron');
 
 const { createVault, readBackup, checkMaster } = require('../core/vault.cjs');
@@ -29,7 +29,9 @@ const SMOKE = smokeArg ? (smokeArg.includes('=') ? smokeArg.split('=')[1] : argv
 const HIDDEN = argv.includes('--hidden');
 const DEV_URL = process.env.DAYKEY_DEV_URL || null;
 const PANEL_WIDTH = 380;
-const BACKGROUND = { dungeon: '#120d16', bank: '#14202b', minimal: '#ecebe7' };
+// The colour behind the page before it paints, close to the wall of the glass look.
+const BACKGROUND = { light: '#dfe4fb', dark: '#1d2140' };
+const background = () => (nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light);
 
 if (SMOKE) {
   app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'daykey-smoke-')));
@@ -43,6 +45,20 @@ if (!SMOKE && !app.requestSingleInstanceLock()) {
 
 const userData = app.getPath('userData');
 const settings = createSettings(path.join(userData, 'settings.json'));
+
+// 浅色 / 深色: the pages read the colour scheme from the system, so the choice in Settings is set here.
+function applyAppearance() {
+  nativeTheme.themeSource = settings.get().appearance;
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) window.setBackgroundColor(background());
+  }
+}
+applyAppearance();
+nativeTheme.on('updated', () => {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) window.setBackgroundColor(background());
+  }
+});
 
 // 外层 DPAPI: on Windows the vault file is sealed to this Windows account as well as encrypted with the master
 // password. safeStorage takes text, so the bytes travel as base64.
@@ -147,7 +163,7 @@ function createMainWindow({ show = true } = {}) {
   }
   mainWindow = new BrowserWindow({
     width: 1120, height: 740, minWidth: 780, minHeight: 560, show: false, frame: false,
-    title: 'Daykey', backgroundColor: BACKGROUND[settings.get().theme],
+    title: 'Daykey', backgroundColor: background(),
     icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
@@ -174,7 +190,7 @@ function createPanelWindow() {
   panelWindow = new BrowserWindow({
     ...bounds, show: false, frame: false, resizable: false, movable: false, minimizable: false, maximizable: false,
     fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, title: 'Daykey',
-    backgroundColor: BACKGROUND[settings.get().theme],
+    backgroundColor: background(),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
   panelWindow.setAlwaysOnTop(true, 'pop-up-menu');
@@ -529,9 +545,7 @@ function registerIpc() {
     const next = settings.update(patch || {});
     if (next.lockHours !== before.lockHours) session.setHours(next.lockHours);
     if (next.autostart !== before.autostart) setAutostart();
-    for (const window of [mainWindow, panelWindow]) {
-      if (window && !window.isDestroyed()) window.setBackgroundColor(BACKGROUND[next.theme]);
-    }
+    if (next.appearance !== before.appearance) applyAppearance();
     broadcast();
     return next;
   });
@@ -615,7 +629,7 @@ app.on('window-all-closed', () => {
 app.whenReady().then(async () => {
   await boot();
   if (SMOKE) {
-    require('./smoke.cjs').run({ app, SMOKE, vault, ask, bridge, settings, createMainWindow, getMain: () => mainWindow, getPanel: () => panelWindow, afterUnlock, lockVault, outerSeal, userData, broadcast });
+    require('./smoke.cjs').run({ app, SMOKE, vault, ask, bridge, settings, createMainWindow, getMain: () => mainWindow, getPanel: () => panelWindow, afterUnlock, lockVault, outerSeal, userData, broadcast, applyAppearance });
     return;
   }
   createTray();

@@ -105,10 +105,11 @@ test('openBrowserPage: a local page with a one-time marker, then the helper type
 test('settings keep only known values', t => {
   const file = path.join(tempDir(t), 'settings.json');
   const settings = createSettings(file);
-  assert.equal(settings.get().theme, 'dungeon');
-  settings.update({ theme: 'minimal', lockHours: 7, language: 'en', extra: 'x' });
+  assert.equal(settings.get().appearance, 'system');
+  settings.update({ appearance: 'dark', theme: 'dungeon', lockHours: 7, language: 'en', extra: 'x' });
   const reread = createSettings(file).get();
-  assert.equal(reread.theme, 'minimal');
+  assert.equal(reread.appearance, 'dark');
+  assert.equal(reread.theme, undefined);
   assert.equal(reread.lockHours, 12);
   assert.equal(reread.language, 'en');
   assert.equal(reread.extra, undefined);

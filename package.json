@@ -1,6 +1,6 @@
 {
   "name": "daykey",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Daykey · 本地密码箱，让 Claude、Codex、Gemini 用密码而不读密码",
   "main": "desktop/main.cjs",
@@ -21,8 +21,6 @@
     "hash-wasm": "^4.12.0"
   },
   "devDependencies": {
-    "@fontsource/fusion-pixel-10px-proportional-sc": "^5.2.0",
-    "@fontsource/fusion-pixel-12px-proportional-sc": "^5.2.0",
     "@vitejs/plugin-react": "^5.0.0",
     "electron": "^44.5.1",
     "electron-builder": "^26.15.3",

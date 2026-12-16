@@ -2,9 +2,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const THEMES = ['dungeon', 'bank', 'minimal'];
+const APPEARANCES = ['system', 'light', 'dark'];
 const DEFAULTS = Object.freeze({
-  theme: 'dungeon',
+  appearance: 'system',
   language: 'zh',
   lockHours: 12,
   autostart: true,
@@ -13,7 +13,7 @@ const DEFAULTS = Object.freeze({
 });
 
 /**
- * 设置: kept outside the vault, so the unlock panel can wear the chosen theme and language while the vault is
+ * 设置: kept outside the vault, so the unlock panel can wear the chosen appearance and language while the vault is
  * locked. Nothing secret goes here.
  */
 function createSettings(file) {
@@ -25,7 +25,7 @@ function createSettings(file) {
 
   function clean(input) {
     return {
-      theme: THEMES.includes(input.theme) ? input.theme : DEFAULTS.theme,
+      appearance: APPEARANCES.includes(input.appearance) ? input.appearance : DEFAULTS.appearance,
       language: input.language === 'en' ? 'en' : 'zh',
       lockHours: [1, 4, 8, 12, 24].includes(Number(input.lockHours)) ? Number(input.lockHours) : DEFAULTS.lockHours,
       autostart: input.autostart !== false,
@@ -44,4 +44,4 @@ function createSettings(file) {
   return { get: () => current, update };
 }
 
-module.exports = { createSettings, THEMES, DEFAULTS };
+module.exports = { createSettings, APPEARANCES, DEFAULTS };
