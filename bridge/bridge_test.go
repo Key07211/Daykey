@@ -221,3 +221,57 @@ func TestClientAgainstSocket(t *testing.T) {
 		t.Fatalf("expected not running, got %v", err)
 	}
 }
+
+type doCall struct {
+	op   string
+	args map[string]any
+}
+
+type doApp struct{ calls []doCall }
+
+func (f *doApp) call(op string, args any) (json.RawMessage, error) {
+	parsed, _ := args.(map[string]any)
+	f.calls = append(f.calls, doCall{op, parsed})
+	switch op {
+	case "list":
+		return json.RawMessage(`{"entries":[{"ref":"e_1","title":"My bank"}],"more":0}`), nil
+	case "read":
+		return nil, &AppError{Code: "not-readable", Message: "The user has not opened this entry for reading."}
+	}
+	return json.RawMessage(`{"typed":"password","submitted":false}`), nil
+}
+
+func TestDoRequests(t *testing.T) {
+	app := &doApp{}
+	var out, errOut bytes.Buffer
+	if code := doRequest(app, "list", []string{"my", "bank", "kind=login"}, &out, &errOut); code != 0 {
+		t.Fatalf("list exit %d: %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), `"ref": "e_1"`) {
+		t.Fatalf("list output: %q", out.String())
+	}
+	if got := app.calls[0]; got.op != "list" || got.args["query"] != "my bank" || got.args["kind"] != "login" {
+		t.Fatalf("list went out as %v", got)
+	}
+	if code := doRequest(app, "fill", []string{"ref=e_1", "submit=false"}, &out, &errOut); code != 0 {
+		t.Fatalf("fill exit %d: %s", code, errOut.String())
+	}
+	if got := app.calls[1]; got.op != "fill" || got.args["ref"] != "e_1" || got.args["submit"] != false {
+		t.Fatalf("fill went out as %v", got)
+	}
+	// A missing ref, a bad value, an unknown verb and an unknown argument never reach the app.
+	before := len(app.calls)
+	for _, bad := range [][]string{{"fill"}, {"fill", "submit=maybe", "ref=e_1"}, {"steal", "ref=e_1"}, {"status", "x=1"}, {"copy", "ref=e_1", "extra"}} {
+		if code := doRequest(app, bad[0], bad[1:], &out, &errOut); code != 2 {
+			t.Fatalf("%v: exit %d", bad, code)
+		}
+	}
+	if len(app.calls) != before {
+		t.Fatalf("a refused request reached the app")
+	}
+	// An error from the app comes back as JSON on stderr with exit code 1.
+	errOut.Reset()
+	if code := doRequest(app, "read", []string{"e_closed"}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), `"error": "not-readable"`) {
+		t.Fatalf("read: exit %d, %q", code, errOut.String())
+	}
+}

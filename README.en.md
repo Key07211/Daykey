@@ -4,13 +4,13 @@
 
 [![Release](https://img.shields.io/github/v/release/Key07211/Daykey?label=release)](https://github.com/Key07211/Daykey/releases/latest) [![Downloads](https://img.shields.io/github/downloads/Key07211/Daykey/total)](https://github.com/Key07211/Daykey/releases) [![Build](https://img.shields.io/github/actions/workflow/status/Key07211/Daykey/windows.yml?branch=main&label=build)](https://github.com/Key07211/Daykey/actions/workflows/windows.yml) ![Windows](https://img.shields.io/badge/Windows-x64-0078D4)
 
-Daykey is a local password vault for Windows. Claude, Codex and Gemini can **use** your passwords and API keys through its MCP server without **reading** them: Daykey types a password into the field itself, or puts a key into the environment of a command, so the secret never enters the conversation and never reaches the model provider.
+Daykey is a local password vault for Windows. Claude, Codex and Gemini can **use** your passwords and API keys through it without **reading** them: Daykey types a password into the field itself, or puts a key into the environment of a command, so the secret never enters the conversation and never reaches the model provider.
 
 Three looks, switchable at any time: A Torch dungeon (pixel chest), D Bank vault (pixel vault) and E Minimal.
 
 ![The three looks in turn: Torch dungeon, Bank vault, Minimal](docs/media/themes-en.webp)
 
-**Windows x64 · v0.1.0 · English / 中文 · Stays on your PC**
+**Windows x64 · v0.2.0 · English / 中文 · Stays on your PC**
 
 ## Download
 
@@ -24,22 +24,29 @@ The [Releases](https://github.com/Key07211/Daykey/releases/latest) page also has
 - **Encryption**: Argon2id (64 MB, 3 passes) turns the master password into the key that unwraps a random vault key; the whole vault (entries and access log) is encrypted with AES-256-GCM. On Windows the file is sealed again with DPAPI, so a copy is useless on another PC or Windows account even to someone who knows the master password. Encrypted backups (.dkv) leave that seal off so they can be imported on a new PC with the master password.
 - **Locking**: the master password is needed after every restart. Once unlocked, Daykey stays open for 12 hours (or 1, 4, 8, 24), counted in wall-clock time, sleep included. When an unlock is needed, a panel slides in from the right edge of the screen.
 - **Only you know the master password**: Daykey does not store it, and it cannot be recovered. Save encrypted backups.
-- **No reading of browser password stores**: the one-click import opens the browser’s own export page and you click Export; Daykey reads only the file you export and deletes it afterwards.
+- **No reading of browser password stores**: the one-click import opens the browser on its own password settings page and you click Export; Daykey reads only the file you export and deletes it afterwards.
 
 ## How agents use secrets
 
-On the Agents page one click adds Daykey to each agent’s settings:
+One click on the Agents page connects an agent. There are two ways:
+
+- **On demand (the default)**: Daykey puts a `daykey` skill in the agent’s skills folder. The agent carries one line about it; when it needs a secret it runs `daykey-bridge do …` once, which asks Daykey and exits. Nothing runs in between: no process, no connection, no tool descriptions in the conversation. Claude Code, Codex and Gemini CLI support it.
+- **Always on (MCP)**: Daykey is added as an MCP server. The agent starts a bridge process with every window and keeps it, and the 7 tool descriptions go into every conversation; the bridge only talks to Daykey during a call. Claude Desktop reads no skills folder, so this is its only way.
+
+Connecting one way removes the other; switch on the agent’s card at any time.
 
 ![The Agents page: one card each for Claude Code, Claude Desktop, Codex and Gemini CLI](docs/media/agents-en.webp)
 
-| Agent | Where |
-|---|---|
-| Claude Code | `claude mcp add --scope user` (every project) |
-| Claude Desktop | `claude_desktop_config.json` (also the Microsoft Store build’s folder); restart it |
-| Codex | `[mcp_servers.daykey]` in `~/.codex/config.toml`, shared by the CLI, IDE extension and desktop app |
-| Gemini CLI | `mcpServers` in `~/.gemini/settings.json`, without `trust`, so Gemini asks first too |
+| Agent | On demand (skill) | Always on (MCP) |
+|---|---|---|
+| Claude Code | `~/.claude/skills/daykey/SKILL.md` | `claude mcp add --scope user` (every project) |
+| Claude Desktop | not supported | `claude_desktop_config.json` (also the Microsoft Store build’s folder); restart it |
+| Codex | `~/.codex/skills/daykey/SKILL.md`, shared by the CLI, IDE extension and desktop app | `[mcp_servers.daykey]` in `~/.codex/config.toml` |
+| Gemini CLI | `~/.gemini/skills/daykey/SKILL.md`; Gemini asks before it first uses it | `mcpServers` in `~/.gemini/settings.json`, without `trust` |
 
-Tools:
+On demand, the commands mirror the MCP tools, for example `daykey-bridge do claude list query=github`, `daykey-bridge do claude fill ref=REF`, `daykey-bridge do codex run -e OPENAI_API_KEY -- python app.py`.
+
+Tools (on demand, the command is the name without `daykey_`):
 
 | Tool | What it does | Does the secret enter the conversation? |
 |---|---|---|
@@ -51,7 +58,7 @@ Tools:
 | `daykey_read` | Returns the text. Only for entries you opened for reading; asks every time; marks the entry as exposed | **Yes** |
 | `daykey_status` | Running? Unlocked? | No |
 
-Daykey's MCP server carries built-in rules that every agent reads when it connects: never read, print or repeat a secret; after a fill, do not read the field or the form, just submit. The fill result repeats the reminder. Agents follow these rules; they are not a technical lock, since the page itself still holds what was typed.
+Both ways carry built-in rules (the MCP server’s instructions, or the skill file) that an agent reads as soon as it uses Daykey: never read, print or repeat a secret; after a fill, do not read the field or the form, just submit. The fill result repeats the reminder. Agents follow these rules; they are not a technical lock, since the page itself still holds what was typed.
 
 ![Panels at the right edge of the screen: Claude Code asking to type the GitHub password (Torch dungeon), Codex asking to run a command with the OpenAI key (Bank vault), and the unlock panel when the vault is locked (Minimal)](docs/media/panels-en.webp)
 
@@ -71,7 +78,9 @@ daykey-bridge run -e GEMINI_API_KEY -- gemini
 
 ## Import and merging
 
-Reads exports from Chrome, Edge, Google Password Manager, Firefox, Safari, Bitwarden (CSV / JSON), 1Password, LastPass and KeePass (CSV), hand-made sheets (Chinese or English column names; when unsure it asks you which column is which), `.env` files (as API keys) and Daykey backups.
+The one-click import goes straight to each password settings page: Google Password Manager is a web page; Chrome and Edge do not accept their own settings pages (`chrome://password-manager/settings`, `edge://settings/autofill/passwords`) from the command line, so Daykey opens a small local page and, once it is in front, types the address into the address bar for you. If the browser does not move on, that page lists the steps to do by hand.
+
+File import reads exports from Chrome, Edge, Google Password Manager, Firefox, Safari, Bitwarden (CSV / JSON), 1Password, LastPass and KeePass (CSV), hand-made sheets (Chinese or English column names; when unsure it asks you which column is which), `.env` files (as API keys) and Daykey backups.
 
 Duplicates:
 

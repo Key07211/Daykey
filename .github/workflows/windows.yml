@@ -76,6 +76,18 @@ jobs:
           $result = Get-Content -LiteralPath "$out/result.json" -Raw | ConvertFrom-Json
           foreach ($check in $result.checks) { Write-Host ("{0}  {1}  {2}" -f ($(if ($check.ok) { 'ok  ' } else { 'FAIL' })), $check.name, $check.detail) }
           if (-not $result.ok) { throw 'The smoke test failed' }
+      # The guided import sends Chrome and Edge to their own password settings by typing the address. This tries
+      # it against the browsers on the runner and saves what the screen showed. It does not fail the build: read
+      # its lines and the screenshots in the daykey-smoke artifact.
+      - name: Open the password settings of the real Chrome and Edge
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          # Prints what Edge's "more" button beside Passwords holds, where its export entry is.
+          DAYKEY_PROBE_PRESS: edge=show more
+        run: |
+          node scripts/probe-browser-page.mjs smoke
+          if ($LASTEXITCODE -ne 0) { throw 'A browser did not reach its password settings' }
       - name: Write checksums
         run: |
           $version = '${{ steps.version.outputs.version }}'
