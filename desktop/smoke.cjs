@@ -34,7 +34,7 @@ async function waitLoaded(window) {
 /**
  * --smoke-test <out.json>: runs the real app against a throw-away profile. Creates a vault, checks the Windows
  * seal, talks to the app through the real bridge (status and an MCP session), and saves screenshots of the main
- * window and the panel in each theme next to out.json.
+ * window and the panel, light and dark, next to out.json.
  */
 async function run(ctx) {
   const { app, SMOKE, vault, ask, bridge, settings, createMainWindow, getMain, getPanel, afterUnlock, lockVault, outerSeal, userData, broadcast } = ctx;
@@ -43,15 +43,12 @@ async function run(ctx) {
   const checks = [];
   const check = (name, ok, detail = '') => { checks.push({ name, ok: Boolean(ok), detail: String(detail).slice(0, 500) }); };
   const started = Date.now();
+  const setAppearance = appearance => { settings.update({ appearance }); ctx.applyAppearance(); broadcast(); };
   try {
     const main = createMainWindow({ show: true });
     await waitLoaded(main);
-    for (const theme of ['dungeon', 'bank', 'minimal']) {
-      settings.update({ theme });
-      broadcast();
-      await capture(main, path.join(outDir, `create-${theme}.png`));
-      if (theme === 'dungeon') break;
-    }
+    setAppearance('light');
+    await capture(main, path.join(outDir, 'create-light.png'));
 
     await vault.create(MASTER);
     afterUnlock();
@@ -102,9 +99,8 @@ async function run(ctx) {
       check('MCP daykey_list returns refs only', list?.structuredContent?.entries?.[0]?.ref === key.id && !mcp.stdout.includes('SMOKESECRET'), mcp.stdout.slice(0, 300));
     }
 
-    for (const theme of ['dungeon', 'bank', 'minimal']) {
-      settings.update({ theme });
-      broadcast();
+    for (const theme of ['light', 'dark']) {
+      setAppearance(theme);
       await capture(main, path.join(outDir, `main-${theme}.png`));
 
       const pending = ask.confirm({ agent: 'codex', agentName: 'Codex', op: 'run', grantable: true, command: 'python scripts/deploy.py --env prod', cwd: 'C:\\work\\shop',
@@ -123,7 +119,11 @@ async function run(ctx) {
       check(`unlock request answered (${theme})`, (await unlocking) === true);
     }
     // The other pages, for a person to look at.
-    for (const [index, name] of [[1, 'import'], [2, 'agents']]) {
+    setAppearance('light');
+    await wait(500);
+    await main.webContents.executeJavaScript(`document.querySelector('.entry-main')?.click()`);
+    await capture(main, path.join(outDir, 'page-entry.png'));
+    for (const [index, name] of [[1, 'import'], [2, 'agents'], [3, 'log'], [4, 'settings']]) {
       await main.webContents.executeJavaScript(`document.querySelectorAll('nav.tabs button')[${index}]?.click()`);
       await capture(main, path.join(outDir, `page-${name}.png`));
     }

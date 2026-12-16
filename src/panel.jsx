@@ -1,13 +1,10 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
-import { loadFonts } from './fonts.js';
 import { call, on } from './api.js';
 import { LangContext, useT, errorText } from './i18n.js';
-import { themeOf, word } from './themes.js';
-import { Sprite, LineIcon } from './components/shared.jsx';
-
-loadFonts();
+import { word } from './words.js';
+import { LineIcon } from './components/shared.jsx';
 
 const FIELD_WORDS = {
   password: ['密码', 'password'],
@@ -51,7 +48,7 @@ function Describe({ request }) {
   );
 }
 
-function Unlock({ theme, lang, request }) {
+function Unlock({ lang, request }) {
   const t = useT();
   const [master, setMaster] = useState('');
   const [error, setError] = useState('');
@@ -69,7 +66,7 @@ function Unlock({ theme, lang, request }) {
       <input id="panel-master" className="field" type="password" autoFocus autoComplete="off" value={master} onChange={event => setMaster(event.target.value)} />
       {error && <div className="error" role="alert">{error}</div>}
       <div className="row-flex">
-        <button type="submit" className="btn primary big-btn grow" disabled={!master || busy}>{word(theme, 'unlock', lang)}</button>
+        <button type="submit" className="btn primary big-btn grow" disabled={!master || busy}>{word('unlock', lang)}</button>
         <button type="button" className="btn big-btn" onClick={() => call('panel:dismiss', { id: request.id })}>{t('拒绝', 'Decline')}</button>
       </div>
     </form>
@@ -162,56 +159,45 @@ function Panel() {
     return () => { offRequest(); offState(); };
   }, []);
   const settings = state?.settings;
-  const theme = themeOf(settings?.theme);
   const lang = settings?.language || 'zh';
-  useEffect(() => {
-    document.documentElement.dataset.theme = settings?.theme || 'dungeon';
-    document.documentElement.dataset.pixel = String(theme.pixel);
-  }, [settings?.theme, theme.pixel]);
   if (!state) return null;
   const t = (zh, en) => (lang === 'en' ? en : zh);
   const open = state.unlocked;
-  const title = !request ? (open ? word(theme, 'open', lang) : word(theme, 'locked', lang))
-    : request.type === 'unlock' ? word(theme, 'locked', lang)
+  const title = !request ? (open ? word('open', lang) : word('locked', lang))
+    : request.type === 'unlock' ? word('locked', lang)
       : request.type === 'propose' ? t('存一个新条目', 'Save a new entry')
         : t('有 agent 来取用', 'An agent is asking');
   return (
     <LangContext.Provider value={lang}>
       <div className="panel">
-        <div className="titlebar">
-          <div className="title-name">{theme.pixel ? 'DAYKEY' : 'Daykey'}</div>
-          {request && <button type="button" className="btn small icon" aria-label={t('关闭（算作拒绝）', 'Close (counts as no)')} onClick={() => call('panel:dismiss', { id: request.id })}>×</button>}
-        </div>
-        <div className="panel-art" style={theme.pixel ? { backgroundImage: `url(${theme.sprites.wall})` } : undefined}>
-          {theme.pixel ? (
-            <>
-              <Sprite src={theme.sprites.light} className="light" />
-              <Sprite src={open ? theme.sprites.open : theme.sprites.closed} className="chest" alt={title} />
-              <Sprite src={theme.sprites.light} className="light" />
-            </>
-          ) : <LineIcon kind={open ? 'open' : 'lock'} size={36} />}
-        </div>
-        {theme.pixel && <div className="strip" />}
-        <div className="panel-body">
-          <div className="big">{title}</div>
-          {request && (
-            <div className="request">
-              {theme.pixel ? <Sprite src={request.type === 'unlock' && !request.agentName ? theme.sprites.login : theme.sprites.agent} /> : <LineIcon kind="key" />}
-              <Describe request={request} />
-            </div>
-          )}
-          {request?.waiting > 0 && <div className="muted small">{t(`后面还有 ${request.waiting} 个请求`, `${request.waiting} more waiting`)}</div>}
-          {request?.type === 'unlock' && <Unlock theme={theme} lang={lang} request={request} />}
-          {request?.type === 'confirm' && <Approve request={request} />}
-          {request?.type === 'propose' && <Propose request={request} />}
-          {!request && (
-            <button type="button" className="btn" onClick={() => call('window:open-main')}>{t('打开 Daykey', 'Open Daykey')}</button>
-          )}
-          {request?.type === 'unlock' && (
-            <div className="muted small">
-              {t(`解锁后保持 ${settings.lockHours} 小时。重启电脑后需要重新输入。`, `Stays open for ${settings.lockHours} hours. After a restart you type it again.`)}
-            </div>
-          )}
+        <div className="panel-sheet glass">
+          <div className="titlebar">
+            <span className="mark"><LineIcon kind="key" size={20} /></span>
+            <div className="title-name">Daykey</div>
+            {request && <button type="button" className="btn ghost icon" aria-label={t('关闭（算作拒绝）', 'Close (counts as no)')} onClick={() => call('panel:dismiss', { id: request.id })}><LineIcon kind="close" /></button>}
+          </div>
+          <div className="panel-body">
+            <div className="lock-art"><LineIcon kind={open ? 'open' : 'lock'} size={30} /></div>
+            <div className="big">{title}</div>
+            {request && (
+              <div className="request">
+                <span className="who"><LineIcon kind={request.type === 'unlock' && !request.agentName ? 'key' : 'agents'} /></span>
+                <Describe request={request} />
+              </div>
+            )}
+            {request?.waiting > 0 && <div className="muted small">{t(`后面还有 ${request.waiting} 个请求`, `${request.waiting} more waiting`)}</div>}
+            {request?.type === 'unlock' && <Unlock lang={lang} request={request} />}
+            {request?.type === 'confirm' && <Approve request={request} />}
+            {request?.type === 'propose' && <Propose request={request} />}
+            {!request && (
+              <button type="button" className="btn" onClick={() => call('window:open-main')}>{t('打开 Daykey', 'Open Daykey')}</button>
+            )}
+            {request?.type === 'unlock' && (
+              <div className="muted small">
+                {t(`解锁后保持 ${settings.lockHours} 小时。重启电脑后需要重新输入。`, `Stays open for ${settings.lockHours} hours. After a restart you type it again.`)}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </LangContext.Provider>

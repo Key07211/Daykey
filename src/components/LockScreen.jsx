@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { call } from '../api.js';
 import { useT, errorText } from '../i18n.js';
-import { word } from '../themes.js';
-import { Sprite, LineIcon } from './shared.jsx';
+import { word } from '../words.js';
+import { LineIcon } from './shared.jsx';
 
 function strengthHint(master, t) {
   const length = [...master].length;
@@ -13,7 +13,7 @@ function strengthHint(master, t) {
 }
 
 // 首次设置主密码, or unlocking the box from the main window.
-export function LockScreen({ theme, lang, state }) {
+export function LockScreen({ lang, state }) {
   const t = useT();
   const creating = !state.exists;
   const [master, setMaster] = useState('');
@@ -39,17 +39,9 @@ export function LockScreen({ theme, lang, state }) {
 
   return (
     <div className="lock-screen">
-      <form className="lock-card" onSubmit={submit}>
-        <div className="lock-art" style={theme.pixel ? { backgroundImage: `url(${theme.sprites.wall})` } : undefined}>
-          {theme.pixel ? (
-            <>
-              <Sprite src={theme.sprites.light} className="light" />
-              <Sprite src={theme.sprites.closed} className="chest" alt={word(theme, 'locked', lang)} />
-              <Sprite src={theme.sprites.light} className="light" />
-            </>
-          ) : <LineIcon kind="lock" size={40} />}
-        </div>
-        <div className="big">{creating ? t('设一个主密码', 'Choose a master password') : word(theme, 'locked', lang)}</div>
+      <form className="lock-card glass" onSubmit={submit}>
+        <div className="lock-art"><LineIcon kind="lock" size={30} /></div>
+        <div className="big">{creating ? t('设一个主密码', 'Choose a master password') : word('locked', lang)}</div>
         {creating && (
           <div className="notice">
             {t('主密码只存在你脑子里：Daykey 不会保存它，忘了就打不开密码箱，没人能帮你找回。',
@@ -67,7 +59,7 @@ export function LockScreen({ theme, lang, state }) {
         )}
         {error && <div className="error" role="alert">{error}</div>}
         <button type="submit" className="btn primary big-btn" disabled={busy || !master}>
-          {busy ? t('请稍候…', 'Please wait…') : creating ? t('创建密码箱', 'Create the vault') : word(theme, 'unlock', lang)}
+          {busy ? t('请稍候…', 'Please wait…') : creating ? t('创建密码箱', 'Create the vault') : word('unlock', lang)}
         </button>
         <div className="muted small">
           {t(`解锁后保持 ${state.settings.lockHours} 小时。重启电脑后需要重新输入。`, `Stays open for ${state.settings.lockHours} hours. After a restart you type it again.`)}

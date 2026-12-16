@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { call } from '../api.js';
 import { useT, errorText, when } from '../i18n.js';
-import { TierBadge, EntryIcon, MasterPrompt, Confirm, useToast } from './shared.jsx';
+import { TierBadge, EntryIcon, MasterPrompt, Confirm, LineIcon, useToast } from './shared.jsx';
 
 const FILTERS = [
   ['all', '全部', 'All'],
@@ -93,7 +93,7 @@ function EntryEditor({ entry, onClose, onSaved, toast }) {
     <div className="card col" aria-label={isNew ? t('新增条目', 'New entry') : entry.title}>
       <div className="row-flex">
         <div className="head grow">{isNew ? t('新增条目', 'New entry') : entry.title}</div>
-        <button type="button" className="btn small icon" aria-label={t('关闭', 'Close')} onClick={onClose}>×</button>
+        <button type="button" className="btn small ghost icon" aria-label={t('关闭', 'Close')} onClick={onClose}><LineIcon kind="close" size={16} /></button>
       </div>
       {!isNew && entry.exposedAt && (
         <div className="notice warn">{t(`这个密码 ${when(entry.exposedAt, t)} 被 agent 以明文读过，可能留在了对话记录里。建议换一个新密码。`,
@@ -217,7 +217,7 @@ function EntryEditor({ entry, onClose, onSaved, toast }) {
   );
 }
 
-export function VaultView({ theme, lang, state }) {
+export function VaultView({ lang, state }) {
   const t = useT();
   const [entries, setEntries] = useState([]);
   const [query, setQuery] = useState('');
@@ -263,15 +263,18 @@ export function VaultView({ theme, lang, state }) {
             {shown.map(entry => (
               <div key={entry.id} role="listitem" className={`entry${selected === entry.id ? ' selected' : ''}`}>
                 <button type="button" className="entry-main" aria-current={selected === entry.id ? 'true' : undefined} onClick={() => setSelected(entry.id)}>
-                  <EntryIcon theme={theme} entry={entry} />
-                  <span className="name">{entry.title}</span>
-                  <span className="user">{entry.kind === 'apikey' ? entry.envName : entry.username || entry.site}</span>
+                  <EntryIcon entry={entry} />
+                  <span className="entry-text">
+                    <span className="name">{entry.title}</span>
+                    <span className="user">{entry.kind === 'apikey' ? entry.envName : entry.username || entry.site}</span>
+                  </span>
                   {entry.health?.exposed && <span className="flag warn">{t('已外露', 'Exposed')}</span>}
-                  {!theme.pixel && entry.health?.reused && <span className="flag warn">{t('重复使用', 'Reused')}</span>}
-                  <TierBadge theme={theme} lang={lang} entry={entry} />
+                  {entry.health?.reused && <span className="flag warn">{t('重复使用', 'Reused')}</span>}
+                  {entry.kind === 'login' && !entry.health?.reused && !entry.health?.exposed && (entry.health?.score ?? 0) <= 1 && <span className="flag warn">{t('弱', 'Weak')}</span>}
+                  <TierBadge lang={lang} entry={entry} />
                 </button>
                 {entry.hasPassword && (
-                  <button type="button" className="btn small" aria-label={t(`复制 ${entry.title} 的密码`, `Copy the password of ${entry.title}`)} onClick={event => quickCopy(event, entry)}>
+                  <button type="button" className="btn small ghost" aria-label={t(`复制 ${entry.title} 的密码`, `Copy the password of ${entry.title}`)} onClick={event => quickCopy(event, entry)}>
                     {t('复制', 'Copy')}
                   </button>
                 )}
