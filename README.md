@@ -2,6 +2,8 @@
 
 [English](README.en.md)
 
+[![Release](https://img.shields.io/github/v/release/Key07211/Daykey?label=release)](https://github.com/Key07211/Daykey/releases/latest) [![Downloads](https://img.shields.io/github/downloads/Key07211/Daykey/total)](https://github.com/Key07211/Daykey/releases) [![Build](https://img.shields.io/github/actions/workflow/status/Key07211/Daykey/windows.yml?branch=main&label=build)](https://github.com/Key07211/Daykey/actions/workflows/windows.yml) ![Windows](https://img.shields.io/badge/Windows-x64-0078D4)
+
 Daykey 是一个只在本机运行的 Windows 密码箱。Claude、Codex、Gemini 可以通过它**用**你的密码和 API 密钥，但**读不到**它们：密码由 Daykey 直接打进输入框，或者放进命令的环境变量，不会进入对话，也就不会被上传到模型服务商。
 
 界面是一套毛玻璃外观：标题栏、侧栏和右侧面板是半透明的玻璃，列表和文字放在不透明的底上，保证看得清。浅色和深色跟随系统，也可以在设置里固定。
