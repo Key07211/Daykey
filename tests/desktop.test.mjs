@@ -5,7 +5,7 @@ import path from 'node:path';
 import { require, tempDir } from './helpers.mjs';
 
 const { createAskQueue } = require('../desktop/ask-queue.cjs');
-const { installBridge, watchDownloads, openBrowserPage, BROWSERS } = require('../desktop/helpers.cjs');
+const { installBridge, watchDownloads, openBrowserPage, createTyper, BROWSERS } = require('../desktop/helpers.cjs');
 const { createSettings } = require('../desktop/settings.cjs');
 
 test('ask queue: unlocks first, one at a time, timeouts say no, lock refuses waiting requests', async t => {
@@ -113,4 +113,36 @@ test('settings keep only known values', t => {
   assert.equal(reread.lockHours, 12);
   assert.equal(reread.language, 'en');
   assert.equal(reread.extra, undefined);
+});
+
+test('typer: sends the site with the job and explains a refused target without typing', async () => {
+  const jobs = [];
+  const answers = [
+    null,
+    Object.assign(new Error('wrong-site host=claude.ai'), { code: 'wrong-site' }),
+    Object.assign(new Error('not-password after-username'), { code: 'not-password' }),
+    Object.assign(new Error('no-page scheme=file'), { code: 'no-page' }),
+    Object.assign(new Error('focus-daykey'), { code: 'focus-daykey' }),
+  ];
+  const typer = createTyper({
+    binary: () => 'bridge.exe', excludePids: () => [11], delayMs: 0, platform: 'win32',
+    run: async (binary, command, job) => { jobs.push({ binary, command, job }); const answer = answers.shift(); if (answer) throw answer; },
+  });
+  const parts = [{ text: 'me', password: false }, { text: 'pw', password: true }];
+  await typer.type({ parts, submit: true, site: 'example.com', secure: true });
+  assert.deepEqual(jobs[0], { binary: 'bridge.exe', command: 'type', job: { parts, submit: true, exclude: [11], site: 'example.com', secure: true } });
+
+  await assert.rejects(typer.type({ parts, submit: true, site: 'example.com' }), error => {
+    assert.equal(error.code, 'wrong-target');
+    assert.equal(error.detail, 'wrong-site host=claude.ai');
+    assert.match(error.message, /on claude\.ai, not on example\.com, so nothing was typed/);
+    return true;
+  });
+  await assert.rejects(typer.type({ parts, submit: true, site: 'example.com' }), error => {
+    assert.match(error.message, /user name was typed.*password was not typed and nothing was sent/);
+    return true;
+  });
+  await assert.rejects(typer.type({ parts, submit: true, site: 'example.com' }), error => /not inside a web page/.test(error.message));
+  await assert.rejects(typer.type({ parts, submit: true, site: 'example.com' }), error => error.code === 'no-target');
+  for (const { job } of jobs) assert.ok(!JSON.stringify(job.exclude).includes('pw'));
 });

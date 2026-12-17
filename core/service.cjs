@@ -109,11 +109,18 @@ function createService({ vault, session, ask, typer, clipboard, settings = () =>
       // 直接提交: Enter is pressed by default, so the typed secret sits on the page as briefly as possible.
       const submit = typeof args?.submit === 'boolean' ? args.submit : field !== 'username';
       await approve(agent, 'fill', [entry], { field, submit });
-      const parts = field === 'username' ? [entry.username] : field === 'password' ? [entry.password] : [entry.username, entry.password];
+      const name = { text: entry.username, password: false };
+      const secret = { text: entry.password, password: true };
+      const parts = field === 'username' ? [name] : field === 'password' ? [secret] : [name, secret];
+      // 只填对的地方: the bridge types only into a text field of a page on this entry's site, and a password only
+      // into a password box. An entry without an address is checked for the kind of field only.
+      const address = String(entry.url || '').trim();
+      const site = address ? siteKey(address) : '';
+      const secure = !/^http:\/\//i.test(address);
       try {
-        await typer.type({ parts, submit });
+        await typer.type({ parts, submit, site, secure });
       } catch (error) {
-        record(agent, 'fill', entry, 'error', error.code || error.message);
+        record(agent, 'fill', entry, 'error', error.detail || error.code || error.message);
         throw new ServiceError(error.code || 'type-failed', error.message);
       }
       record(agent, 'fill', entry, 'ok', field);
@@ -121,8 +128,8 @@ function createService({ vault, session, ask, typer, clipboard, settings = () =>
         typed: field,
         submitted: submit,
         note: submit
-          ? 'Typed into the focused field and pressed Enter. Do not read the field or the form; continue with the page that follows.'
-          : 'Typed into the focused field. Do not read the field or the form; fill the rest and submit.',
+          ? 'Typed into the focused field (checked: a field on this entry\'s site) and pressed Enter. Do not read the field or the form; continue with the page that follows.'
+          : 'Typed into the focused field (checked: a field on this entry\'s site). Do not read the field or the form; fill the rest and submit.',
       };
     },
 

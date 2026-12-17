@@ -21,3 +21,8 @@ func navCLI() int {
 	fmt.Fprintln(os.Stderr, "unsupported")
 	return 5
 }
+
+func focusCLI(args []string) int {
+	fmt.Fprintln(os.Stderr, "unsupported")
+	return 5
+}

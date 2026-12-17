@@ -51,12 +51,12 @@ test('fill asks, types, logs, and the grant skips the next question until cleare
   const { service, calls, vault, ids } = await setup(t, { answers: ['grant', 'deny'] });
   const result = await call(service, 'claude', 'fill', { ref: ids.github });
   assert.equal(JSON.stringify(result).includes('gh-secret'), false);
-  assert.deepEqual(calls.typed[0], { parts: ['gh-secret-123'], submit: true }, 'submits by default');
+  assert.deepEqual(calls.typed[0], { parts: [{ text: 'gh-secret-123', password: true }], submit: true, site: 'github.com', secure: true }, 'submits by default, only on the entry\'s site');
   assert.equal(result.submitted, true);
   assert.match(result.note, /Do not read the field/);
   await call(service, 'claude', 'fill', { ref: ids.github, field: 'username_then_password', submit: true });
   assert.equal(calls.confirm.length, 1, 'the grant covers this agent, action and entry, whatever the field');
-  assert.deepEqual(calls.typed[1], { parts: ['me@example.com', 'gh-secret-123'], submit: true });
+  assert.deepEqual(calls.typed[1].parts, [{ text: 'me@example.com', password: false }, { text: 'gh-secret-123', password: true }]);
   service.clearGrants();
   await assert.rejects(call(service, 'claude', 'fill', { ref: ids.github }), error => error.code === 'denied');
   const log = vault.logs();
