@@ -10,7 +10,7 @@ One frosted-glass look: the title bar, the side bar and the side panel are trans
 
 ![The main window, light and dark in turn](docs/media/looks-en.webp)
 
-**Windows x64 · v0.3.0 · English / 中文 · Stays on your PC**
+**Windows x64 · v0.3.1 · English / 中文 · Stays on your PC**
 
 ## Download
 
@@ -51,7 +51,7 @@ Tools (on demand, the command is the name without `daykey_`):
 | Tool | What it does | Does the secret enter the conversation? |
 |---|---|---|
 | `daykey_list` | Search entries; returns refs, names, sites, user names | No |
-| `daykey_fill` | Types the user name and/or password into the focused field and presses Enter by default (except a user-name-only step) | No |
+| `daykey_fill` | Types the user name and/or password into the focused field and presses Enter by default (except a user-name-only step). It checks the focus first: a text field in a page of the entry's site, and a password box for a password; anywhere else it types nothing and says where focus was | No |
 | `daykey_run` | Runs a command with secrets in environment variables; secrets in the output (also base64, URL-encoded and similar forms) become `[daykey:NAME]` | No |
 | `daykey_copy` | Copies to the clipboard for 30 seconds, kept out of Win+V history | No |
 | `daykey_propose` | Asks you to save a new entry; you type the secret in the panel, the agent gets the ref | No |

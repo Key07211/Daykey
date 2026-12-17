@@ -33,7 +33,9 @@ while to return. Every request is logged.
 2. After \`fill\`, do not read what was typed: no reading the field's value, no page text or DOM dump of the form,
    no script that touches the input. Submit right away (\`fill\` presses Enter by default) and carry on with the
    page that follows.
-3. Before \`fill\`, focus the field with your own tools; Daykey types into whatever has keyboard focus.
+3. Before \`fill\`, focus the field in the entry's own sign-in page with your own tools. Daykey checks the focus
+   first: it types only into a text field of a page on the entry's site, a password only into a password box,
+   and otherwise refuses without typing and says where focus was.
 4. Use \`run\` for commands that need a key; its output is masked. Do not try to get around the masking.
 
 ## Commands

@@ -96,7 +96,7 @@ test('bridge end to end: MCP list, fill, run with masking', { skip: !fs.existsSy
   const login = vault.add({ kind: 'login', title: 'Forum', url: 'https://forum.example', username: 'me', password: 'forum-SECRET-9' });
   const filled = await once('fill', `ref=${login.id}`);
   assert.equal(filled.code, 0, filled.stderr);
-  assert.deepEqual(typed.at(-1), { parts: ['forum-SECRET-9'], submit: true });
+  assert.deepEqual(typed.at(-1), { parts: [{ text: 'forum-SECRET-9', password: true }], submit: true, site: 'forum.example', secure: true });
   assert.match(JSON.parse(filled.stdout).note, /Do not read the field/);
   assert.ok(!filled.stdout.includes('SECRET'));
   const ran = await once('run', '-e', 'OPENAI_API_KEY', '--', process.execPath, '-e', 'console.log("key=" + process.env.OPENAI_API_KEY)');
