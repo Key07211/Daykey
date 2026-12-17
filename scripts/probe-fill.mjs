@@ -85,9 +85,9 @@ const secret = { text: SECRET, password: true };
 const CASES = [
   { id: 'fills its own site', query: 'focus=user', job: { parts: [name, secret], submit: true, site: '127.0.0.1', secure: false }, code: 0, post: { user: USER, pass: SECRET } },
   { id: 'refuses another site', query: 'focus=user', job: { parts: [name, secret], submit: true, site: 'example.com', secure: false }, code: 3, refusal: 'wrong-site host=127.0.0.1' },
-  { id: 'refuses http for an https entry', query: 'focus=user', job: { parts: [name, secret], submit: true, site: '127.0.0.1', secure: true }, code: 3, refusal: 'not-secure' },
+  { id: 'refuses http for an https entry', query: 'focus=user', job: { parts: [name, secret], submit: true, site: '127.0.0.1', secure: true }, code: 3, refusal: 'not-secure host=127.0.0.1' },
   { id: 'password only into a password box', query: 'focus=note', job: { parts: [secret], submit: true, site: '127.0.0.1', secure: false }, code: 3, refusal: 'not-password' },
-  { id: 'refuses a button', query: 'focus=go', job: { parts: [name], submit: false, site: '127.0.0.1', secure: false }, code: 3, refusal: 'not-a-field' },
+  { id: 'refuses a button', query: 'focus=go', job: { parts: [name], submit: false, site: '127.0.0.1', secure: false }, code: 3, refusal: 'not-a-field kind=button' },
   { id: 'stops after the user name when Tab lands on a text box', query: 'focus=user&second=text', job: { parts: [name, secret], submit: true, site: '127.0.0.1', secure: false }, code: 3, refusal: 'not-password after-username' },
 ];
 
