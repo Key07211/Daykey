@@ -31,9 +31,9 @@ while to return. Every request is logged.
 1. Never read a secret. Do not print, echo, log, decode, screenshot or summarise a password or key, and do not
    ask the user for one.
 2. After \`fill\`, do not read what was typed: no reading the field's value, no page text or DOM dump of the form,
-   no script that touches the input. Submit right away (\`fill\` presses Enter by default) and carry on with the
-   page that follows.
-3. Before \`fill\`, focus the field in the entry's own sign-in page with your own tools. Daykey checks the focus
+   no script that touches the input. Only continue on the next page.
+3. For web logins prefer \`fill ref=REF field=browser\` on a site enabled in the paired extension.
+   Never retry a failed browser fill via keyboard, clipboard or plaintext. Only in keyboard mode, focus the field in the entry's own sign-in page with your own tools. Daykey checks the focus
    first: it types only into a text field of a page on the entry's site, a password only into a password box,
    and otherwise refuses without typing and says where focus was.
 4. Use \`run\` for commands that need a key; its output is masked. Do not try to get around the masking.
@@ -52,6 +52,8 @@ Verbs:
 
 - \`list [query=WORDS] [kind=login|apikey|note]\`: finds entries. Returns refs, titles, sites, user names and
   variable names, never secrets.
+- \`fill ref=REF field=browser [submit=true]\`: fill and verify both fields in the active HTTPS tab.
+  Default is fill only. Submission is a separate user choice and does not prove successful sign-in.
 - \`fill ref=REF [field=password|username|username_then_password] [submit=false]\`: types the login into the
   focused field like a person typing, then presses Enter. Pass \`submit=false\` only when more fields must be
   filled before the form can be sent.
@@ -68,7 +70,7 @@ Verbs:
 Examples:
 
     ${run} list query=github
-    ${run} fill ref=e_ab12cd34
+    ${run} fill ref=k_ab12cd34 field=browser
     ${run} run -e OPENAI_API_KEY -- python app.py
 
 An error comes back as JSON with an \`error\` code and a \`message\`; tell the user what it says instead of retrying

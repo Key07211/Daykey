@@ -35,7 +35,7 @@ const doUsage = `usage: daykey-bridge do claude|codex|gemini VERB [key=value ...
 
   status
   list [query=WORDS] [kind=login|apikey|note]
-  fill ref=REF [field=password|username|username_then_password] [submit=false]
+  fill ref=REF [field=browser|password|username|username_then_password] [submit=false]
   copy ref=REF [field=password|username]
   read ref=REF
   propose [kind=login|apikey] [title=...] [url=...] [username=...] [envName=...]

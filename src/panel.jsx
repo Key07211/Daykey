@@ -32,6 +32,9 @@ function Describe({ request }) {
   if (request.type === 'propose') {
     return <div>{t(`${who} 请你存一个新的${request.kind === 'apikey' ? ' API 密钥' : '登录'}`, `${who} asks you to save a new ${request.kind === 'apikey' ? 'API key' : 'login'}`)}</div>;
   }
+  if (request.op === 'browser') return <div className="col" style={{ overflowWrap: 'anywhere' }}>
+    <b>{request.origin}</b><span>{who} · {t('已识别账号框和密码框', 'Username and password fields found')}</span>
+  </div>;
   const field = t(...(FIELD_WORDS[request.field] || FIELD_WORDS.password));
   const lines = {
     fill: [t(`${who} 想代填`, `${who} wants to type`), t(`${entryName(first)} 的${field}${request.submit ? '，然后按回车' : ''}`, `the ${field} of ${entryName(first)}${request.submit ? ', then press Enter' : ''}`)],
@@ -71,6 +74,23 @@ function Unlock({ lang, request }) {
       </div>
     </form>
   );
+}
+
+function BrowserApproval({ request }) {
+  const t = useT();
+  const [ref, setRef] = useState(request.entries.length === 1 ? request.entries[0].ref : '');
+  const fill = submit => call('browser:answer', { id: request.id, ref, submit });
+  return <div className="col">
+    <label className="label" htmlFor="account">{t('登录账号', 'Account')}</label>
+    <select className="field" id="account" value={ref} onChange={e => setRef(e.target.value)}>
+      <option value="" disabled>{t('选择账号', 'Choose an account')}</option>
+      {request.entries.map(item => <option key={item.ref} value={item.ref}>{item.username} · {item.title}</option>)}
+    </select>
+    <button className="btn primary big-btn" disabled={!ref} onClick={() => fill(false)}>{t('仅填写并核对', 'Fill and verify')}</button>
+    {request.allowSubmit && <button className="btn" disabled={!ref} onClick={() => fill(true)}>{t('核对后尝试提交', 'Verify and try to submit')}</button>}
+    <button className="btn" onClick={() => call('panel:dismiss', { id: request.id })}>{t('拒绝', 'Decline')}</button>
+    <div className="muted small">{t('授权仅限本页本次操作。请先核对上方网址。', 'Check the address. This approval applies once to this page.')}</div>
+  </div>;
 }
 
 function Approve({ request }) {
@@ -166,6 +186,7 @@ function Panel() {
   const title = !request ? (open ? word('open', lang) : word('locked', lang))
     : request.type === 'unlock' ? word('locked', lang)
       : request.type === 'propose' ? t('存一个新条目', 'Save a new entry')
+        : request.op === 'browser' ? t('浏览器自动填充', 'Browser autofill')
         : t('有 agent 来取用', 'An agent is asking');
   return (
     <LangContext.Provider value={lang}>
@@ -187,7 +208,8 @@ function Panel() {
             )}
             {request?.waiting > 0 && <div className="muted small">{t(`后面还有 ${request.waiting} 个请求`, `${request.waiting} more waiting`)}</div>}
             {request?.type === 'unlock' && <Unlock lang={lang} request={request} />}
-            {request?.type === 'confirm' && <Approve request={request} />}
+            {request?.type === 'confirm' && (request.op === 'browser'
+              ? <BrowserApproval key={request.id} request={request} /> : <Approve request={request} />)}
             {request?.type === 'propose' && <Propose request={request} />}
             {!request && (
               <button type="button" className="btn" onClick={() => call('window:open-main')}>{t('打开 Daykey', 'Open Daykey')}</button>

@@ -10,7 +10,15 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"github.com/Microsoft/go-winio"
 )
+
+// Browser traffic is duplex. A synchronous ReadFile must not block a
+// concurrent write on the same pipe while waiting for the next command.
+func dialNative(address string, timeout time.Duration) (io.ReadWriteCloser, error) {
+	return winio.DialPipe(address, &timeout)
+}
 
 const errorPipeBusy = syscall.Errno(231)
 

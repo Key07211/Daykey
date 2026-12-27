@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 // The page gets a fixed list of calls; it never sees Node or Electron.
 const CHANNELS = new Set([
+  'browser:pair', 'browser:forget', 'browser:answer',
   'app:state', 'app:quit', 'window:minimize', 'window:close', 'window:open-main',
   'vault:create', 'vault:unlock', 'vault:lock', 'vault:list', 'vault:reveal', 'vault:add', 'vault:update', 'vault:remove',
   'vault:copy', 'vault:generate', 'vault:set-readable', 'vault:dedupe', 'vault:change-master', 'vault:history',

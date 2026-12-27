@@ -10,7 +10,7 @@ One frosted-glass look: the title bar, the side bar and the side panel are trans
 
 ![The main window, light and dark in turn](docs/media/looks-en.webp)
 
-**Windows x64 · v0.3.2 · English / 中文 · Stays on your PC**
+**Windows x64 · v0.4.0 · English / 中文 · Stays on your PC**
 
 ## Download
 
@@ -18,6 +18,21 @@ One frosted-glass look: the title bar, the side bar and the side panel are trans
 - **[Portable (Daykey-Portable.exe)](https://github.com/Key07211/Daykey/releases/latest/download/Daykey-Portable.exe)**: runs without installing
 
 The [Releases](https://github.com/Key07211/Daykey/releases/latest) page also has the same files with the version in their names and a SHA-256 checksum file. The programs are not signed yet, so the first time Windows may say "Windows protected your PC": click "More info", then "Run anyway". On first launch, set a master password, import an export from your browser or password manager under Import & export, and connect Claude, Codex and Gemini in one click on the Agents page.
+
+## Chrome and Edge autofill (0.4.0)
+
+Use a matching 0.4.0 desktop build. This branch may be ahead of the latest download.
+
+1. Unlock Daykey. In Settings → Browser autofill, choose Set up extension and get code. This copies the extension to Daykey's local extension directory and registers the native host for Chrome and Edge for the current Windows user.
+2. Enable Developer mode at `chrome://extensions` or `edge://extensions`. Choose Load unpacked and select the folder shown by Daykey. After an update, repeat setup and reload the extension.
+3. Open Daykey on the browser toolbar. Enter the single-use eight-digit code in the extension within three minutes. Pair each profile individually, up to eight. Choose Forget all in Settings to revoke access.
+4. On an HTTPS login page, click Fill username and password. Check the exact origin in the desktop panel, choose your account, then Fill and verify. Submission requires a separate choice.
+
+**Agents** — Enable Allow agent requests on this site and grant the browser's site permission. Use `daykey_fill` with `field=browser`, for example `daykey-bridge do codex fill ref=k_ab12cd34 field=browser`. Entry permissions and pause still apply. Every request requires confirmation. Pass `submit=true` to offer a submit option. Turn off site access to revoke agent requests.
+
+**Scope** — Adapted from Dayjob's login detection. Both fields must be on one unambiguous form in the top frame of the current tab. The exact HTTPS origin including host and port must match the saved URL. The extension refuses registration and reset forms, nonempty password fields, conflicting usernames, ambiguous browsers, subdomain mismatches and embedded frames. Non-ASCII credentials require UTF-8 to avoid silent changes on submission. Handle multi-step flows, codes and passkeys manually. There is no automatic keyboard fallback.
+
+After input events and a settling period the isolated script checks both live controls. `verified` means both values matched at that time. `submitted` means a same-origin POST form raised a submit event. A site may intercept the event, modify fields later or reject a login. Check the outcome on the site. The page can access filled values. Only approve sites you trust. Passwords are never stored in the extension or included in logs or agent fill receipts.
 
 ## How it protects secrets
 
@@ -51,7 +66,7 @@ Tools (on demand, the command is the name without `daykey_`):
 | Tool | What it does | Does the secret enter the conversation? |
 |---|---|---|
 | `daykey_list` | Search entries; returns refs, names, sites, user names | No |
-| `daykey_fill` | Types the user name and/or password into the focused field and presses Enter by default (except a user-name-only step). It checks the focus first: a text field in a page of the entry's site, and a password box for a password; anywhere else it types nothing and says where focus was | No |
+| `daykey_fill` | `field=browser` fills and verifies both fields through the extension. Legacy keyboard mode types the user name and/or password into the focused field and presses Enter by default (except a user-name-only step). It checks the focus first: a text field in a page of the entry's site, and a password box for a password; anywhere else it types nothing and says where focus was | No |
 | `daykey_run` | Runs a command with secrets in environment variables; secrets in the output (also base64, URL-encoded and similar forms) become `[daykey:NAME]` | No |
 | `daykey_copy` | Copies to the clipboard for 30 seconds, kept out of Win+V history | No |
 | `daykey_propose` | Asks you to save a new entry; you type the secret in the panel, the agent gets the ref | No |
@@ -106,6 +121,8 @@ npm run package:win      # Windows installer and portable app in release/
 `--smoke-test <result.json>` starts the real app on a throw-away profile: creates a vault, checks the DPAPI seal, runs an MCP session through the real bridge, and saves light and dark screenshots of the main window and the panel next to the result. CI runs it on Windows for every change. The pictures in this README come from the real app too, with made-up entries.
 
 The icon is drawn in `desktop/assets/icon.svg`. The interface uses the system fonts.
+
+On Windows, run `npm run bridge:build`, `npx playwright install chromium --no-shell` and `npm run test:extension` to test with Chrome for Testing and installed Edge. The test grants only the synthetic origin in temporary profiles and removes its randomly named native host registrations afterwards.
 
 ## Not done yet
 

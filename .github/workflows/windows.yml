@@ -66,6 +66,13 @@ jobs:
         run: |
           npm run package:win -- --publish never
           if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+      - name: Verify the paired extension in Chrome for Testing and Edge
+        timeout-minutes: 10
+        run: |
+          npx playwright install chromium --no-shell
+          if ($LASTEXITCODE -ne 0) { throw 'Test browser installation failed' }
+          npm run test:extension
+          if ($LASTEXITCODE -ne 0) { throw 'Browser extension verification failed' }
       - name: Start the built app in smoke-test mode
         run: |
           $out = Join-Path $pwd 'smoke'

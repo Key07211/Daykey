@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Daykey</title>
+  <link rel="stylesheet" href="popup.css">
+  <script defer src="popup.js"></script>
+</head>
+<body>
+  <header><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="8" r="5"/><path d="M12 12l9 9m-3-3 3-3m-6 0 3-3"/></svg>Daykey<span id="status"></span></header>
+  <section id="setup" hidden>
+    <p id="help"></p>
+    <form><input aria-label="Pairing code" type="text" inputmode="numeric" autocomplete="off" pattern="[0-9]{8}" maxlength="8" required placeholder="00000000"><button id="pair"></button></form>
+  </section>
+  <section id="login" hidden>
+    <strong id="site"></strong>
+    <button id="fill"></button>
+    <label><input type="checkbox" id="allow"><span id="agent"></span></label>
+  </section>
+  <p id="message" role="status"></p>
+</body>
+</html>
