@@ -18,22 +18,48 @@ function pipeAddress({ platform = process.platform, dir } = {}) {
  * token from bridge.json, which only this Windows account can read and which changes on every start.
  * `handle(request)` returns a result or throws an error with a `code`.
  */
-function createPipeServer({ address, token, handle, maxBytes = MAX_BYTES }) {
-  const sockets = new Set();
+function createPipeServer({ address, token, handle, maxBytes = MAX_BYTES, readMs = 10000, limit = 64 }) {
+  const sockets = new Map();
+  const tasks = new Set();
+  let closing = false;
   const server = net.createServer(socket => {
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
-    socket.setEncoding('utf8');
+    if (closing || sockets.size >= limit) {
+      socket.on('error', () => {});
+      socket.end(JSON.stringify({ ok: false, error: { code: 'busy', message: 'Daykey is busy.' } }) + '\n', () => socket.destroy());
+      return;
+    }
+    const controller = new AbortController();
+    const requestId = crypto.randomUUID();
+    let timer = setTimeout(() => cancel('timeout'), readMs);
     let buffer = '';
+    let dispatched = false;
     let done = false;
-    const reply = payload => {
+    function reply(payload) {
       if (done) return;
+      const line = JSON.stringify(payload) + '\n';
       done = true;
-      socket.end(`${JSON.stringify(payload)}\n`);
-    };
-    socket.on('error', () => {});
+      clearTimeout(timer);
+      socket.end(line, () => socket.destroy());
+      socket.setTimeout(2000, () => socket.destroy());
+    }
+    function cancel(code) {
+      if (!done) {
+        controller.abort();
+        if (code) reply({ ok: false, error: { code, message: 'Request cancelled or expired.' } });
+        else {
+          done = true;
+          clearTimeout(timer);
+        }
+      }
+      if (!code) socket.destroy();
+    }
+    sockets.set(socket, cancel);
+    socket.once('close', () => { sockets.delete(socket); cancel(); });
+    socket.once('end', () => cancel());
+    socket.on('error', () => cancel());
+    socket.setEncoding('utf8');
     socket.on('data', chunk => {
-      if (done) return;
+      if (done || dispatched) return;
       buffer += chunk;
       if (Buffer.byteLength(buffer) > maxBytes) {
         reply({ ok: false, error: { code: 'too-large', message: 'The request is too large.' } });
@@ -50,10 +76,22 @@ function createPipeServer({ address, token, handle, maxBytes = MAX_BYTES }) {
         reply({ ok: false, error: { code: 'unauthorized', message: 'The bridge token is out of date. Restart the agent so the bridge reads it again.' } });
         return;
       }
-      Promise.resolve()
-        .then(() => handle(request))
+      dispatched = true;
+      buffer = '';
+      clearTimeout(timer);
+      // Older clients do not advertise a deadline and close after six minutes.
+      const now = Date.now();
+      const cap = request.op === 'propose' ? 14 : 6;
+      const deadline = Math.min(now + cap * 60000, Number.isSafeInteger(request.deadlineMs)
+        ? request.deadlineMs : now + 360000) - 1000;
+      if (deadline <= now) return cancel('timeout');
+      timer = setTimeout(() => cancel('timeout'), deadline - now);
+      const task = Promise.resolve()
+        .then(() => handle(request, { signal: controller.signal, requestId, deadline }))
         .then(result => reply({ ok: true, result }))
-        .catch(error => reply({ ok: false, error: { code: error.code || 'error', message: error.message || String(error), ...(error.candidates ? { candidates: error.candidates } : {}) } }));
+        .catch(error => reply({ ok: false, error: { code: error.code || 'error', message: error.message || String(error), ...(error.candidates ? { candidates: error.candidates } : {}) } }))
+        .finally(() => tasks.delete(task));
+      tasks.add(task);
     });
   });
 
@@ -73,12 +111,21 @@ function createPipeServer({ address, token, handle, maxBytes = MAX_BYTES }) {
     });
   }
 
-  function close() {
-    for (const socket of sockets) socket.destroy();
-    return new Promise(resolve => server.close(() => resolve()));
+  function cancelAll() {
+    for (const cancel of sockets.values()) cancel('cancelled');
   }
 
-  return { listen, close, address };
+  async function close() {
+    closing = true;
+    for (const cancel of sockets.values()) cancel();
+    const stopped = new Promise(resolve => server.close(resolve));
+    let timer;
+    try {
+      await Promise.race([Promise.allSettled([stopped, ...tasks]), new Promise(resolve => { timer = setTimeout(resolve, 2000); })]);
+    } finally { clearTimeout(timer); }
+  }
+
+  return { listen, close, address, cancelAll, counts: () => ({ sockets: sockets.size, tasks: tasks.size }) };
 }
 
 // bridge.json: where the bridge finds the app. Readable only by this account (the folder is in its profile).

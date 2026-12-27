@@ -16,7 +16,15 @@ function runBridge(binary, args, env, input) {
     const timer = setTimeout(() => child.kill(), 20000);
     child.on('close', code => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
     child.on('error', error => { clearTimeout(timer); resolve({ code: -1, stdout, stderr: error.message }); });
-    if (input) child.stdin.end(input);
+    if (input) {
+      // Keep the MCP client connected until its outstanding call completes.
+      child.stdin.write(input);
+      child.stdout.on('data', () => {
+        if (stdout.split('\n').slice(0, -1).some(line => {
+          try { return JSON.parse(line).id === 3; } catch { return false; }
+        })) child.stdin.end();
+      });
+    }
   });
 }
 
@@ -126,6 +134,47 @@ async function run(ctx) {
     for (const [index, name] of [[1, 'import'], [2, 'agents'], [3, 'log'], [4, 'settings']]) {
       await main.webContents.executeJavaScript(`document.querySelectorAll('nav.tabs button')[${index}]?.click()`);
       await capture(main, path.join(outDir, `page-${name}.png`));
+      if (name === 'import') {
+        const importOk = await main.webContents.executeJavaScript(`(async () => {
+          const call = (channel, args) => window.daykey.invoke(channel, args);
+          const before = await call('app:state');
+          const preview = await call('import:text', { name: 'sample.csv', text: 'name,url,username,password\\nDemo,demo.example,test,dummy\\nEmpty,empty.example,test,' });
+          if (preview.value?.summary?.skipped !== 1 || (await call('app:state')).value.count !== before.value.count) return false;
+          const id = preview.value.id;
+          const committed = await call('import:commit', { id });
+          if (!committed.ok || (await call('import:commit', { id })).ok) return false;
+          const undo = await call('import:undo', { batchId: committed.value.batchId });
+          return undo.ok && (await call('app:state')).value.count === before.value.count;
+        })()`);
+        check('preview, commit once and undo through IPC', importOk);
+        check('import screen rendered', await main.webContents.executeJavaScript("Boolean(document.querySelector('#fromfile'))"));
+        const invoke = (channel, payload) => main.webContents.executeJavaScript(
+          `window.daykey.invoke(${JSON.stringify(channel)}, ${JSON.stringify(payload || {})})`);
+        const folder = path.join(userData, 'exports');
+        const csv = 'name,url,username,password\nDemo,demo.example,user,dummy\n';
+        await invoke('import:guided', { target: 'chrome' });
+        for (const name of ['first.csv', 'second.csv']) fs.writeFileSync(path.join(folder, name), csv);
+        let candidates = [];
+        for (let i = 0; i < 60 && candidates.length < 2; i++) {
+          await wait(100);
+          candidates = (await invoke('app:state')).value.guided?.candidates || [];
+        }
+        check('guided discovery requires selection', candidates.length === 2 && vault.info().count === 6);
+        const choice = await invoke('import:select', { id: candidates[0]?.id });
+        check('selection only previews', choice.value?.kind === 'preview' && vault.info().count === 6);
+        lockVault();
+        await vault.unlock(MASTER);
+        afterUnlock();
+        const stale = await invoke('import:commit', { id: choice.value?.id });
+        check('lock invalidates import and preserves exports', !stale.ok && vault.info().count === 6 &&
+          ['first.csv', 'second.csv'].every(name => fs.readFileSync(path.join(folder, name), 'utf8') === csv));
+        await invoke('import:guided', { target: 'edge' });
+        lockVault();
+        check('lock stops discovery', !(await invoke('app:state')).value.guided);
+        await vault.unlock(MASTER);
+        afterUnlock();
+
+      }
     }
     check('main window rendered', Boolean(getMain()) && !getMain().isDestroyed());
   } catch (error) {

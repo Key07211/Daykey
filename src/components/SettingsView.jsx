@@ -70,10 +70,6 @@ export function SettingsView({ state }) {
           <input type="checkbox" checked={settings.autostart} onChange={event => set({ autostart: event.target.checked })} />
           {t('开机时启动 Daykey，并在屏幕右边弹出解锁面板', 'Start Daykey with Windows and slide in the unlock panel')}
         </label>
-        <label className="check">
-          <input type="checkbox" checked={settings.deleteGuidedExport} onChange={event => set({ deleteGuidedExport: event.target.checked })} />
-          {t('一键导入后删掉浏览器导出的明文 CSV', 'Delete the browser’s plain-text CSV after a one-click import')}
-        </label>
       </section>
       <ChangeMaster toast={toast} />
       <section className="card col">

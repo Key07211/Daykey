@@ -16,6 +16,7 @@ const ERRORS = {
   damaged: ['密码箱文件损坏了。', 'The vault file is damaged.'],
   'not-a-vault': ['这不是 Daykey 的密码箱文件。', 'This is not a Daykey vault file.'],
   newer: ['这个文件来自更新版本的 Daykey，请先更新。', 'This file comes from a newer Daykey. Update first.'],
+  'save-failed': ['密码箱保存失败，未提交更改。', 'Could not save the vault. No changes were committed.'],
   'no-undo': ['没有可以撤销的导入。', 'There is no import to undo.'],
   'no-browser': ['这台电脑上没找到这个浏览器。', 'That browser was not found on this PC.'],
   'not-found': ['这个条目已经不在了。', 'That entry no longer exists.'],

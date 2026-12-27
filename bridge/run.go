@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,6 +60,10 @@ func withEnv(base []string, secrets map[string]string) []string {
 
 // runMasked starts cmd with the secrets in its environment and returns its output with every secret masked.
 func runMasked(cmd *exec.Cmd, secrets map[string]string, timeout time.Duration) runResult {
+	return runMaskedContext(context.Background(), cmd, secrets, timeout)
+}
+
+func runMaskedContext(ctx context.Context, cmd *exec.Cmd, secrets map[string]string, timeout time.Duration) runResult {
 	cmd.Env = withEnv(os.Environ(), secrets)
 	stdout := &capped{limit: outputLimit}
 	stderr := &capped{limit: outputLimit}
@@ -69,6 +74,10 @@ func runMasked(cmd *exec.Cmd, secrets map[string]string, timeout time.Duration) 
 	cmd.Stdin = nil
 	prepareTree(cmd)
 	result := runResult{}
+	if ctx.Err() != nil {
+		return runResult{ExitCode: -1}
+	}
+	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
 		result.ExitCode = -1
 		result.Stderr = maskString(err.Error(), secrets)
@@ -79,6 +88,9 @@ func runMasked(cmd *exec.Cmd, secrets map[string]string, timeout time.Duration) 
 	var err error
 	select {
 	case err = <-waited:
+	case <-ctx.Done():
+		killTree(cmd)
+		err = <-waited
 	case <-time.After(timeout):
 		killTree(cmd)
 		result.TimedOut = true

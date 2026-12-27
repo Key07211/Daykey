@@ -28,6 +28,45 @@ function sameAccount(a, b) {
   return a.password === b.password;
 }
 
+// Bucket keys contain account metadata only. No password-derived keys, even for anonymous logins.
+function accountIndex(entries) {
+  const buckets = new Map();
+  function bucket(entry) {
+    if (entry.kind === 'apikey') return JSON.stringify([entry.kind, entry.provider, entry.title.trim().toLowerCase()]);
+    const site = siteOf(entry);
+    return site ? JSON.stringify([entry.kind, site, userOf(entry)]) : null;
+  }
+  function add(index) {
+    const key = bucket(entries[index]);
+    if (!key) return;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(index);
+  }
+  entries.forEach((_, i) => add(i));
+  function find(entry) {
+    const candidates = buckets.get(bucket(entry));
+    if (!candidates) return undefined;
+    // For large anonymous buckets, rule out unequal passwords before parsing
+    // two URLs again. Keep secrets out of index keys and check every match.
+    const anonymous = entry.kind !== 'apikey' && !userOf(entry);
+    return candidates.find(i => (!anonymous || entry.password === entries[i].password) && sameAccount(entries[i], entry));
+  }
+  // mergeInto only fills missing url/user when the normalized account already matches.
+  // Keep insertion order even if a future merge changes an indexed field.
+  function merge(index, apply) {
+    const before = bucket(entries[index]);
+    const result = apply(entries[index]);
+    if (bucket(entries[index]) !== before) {
+      const old = buckets.get(before);
+      old.splice(old.indexOf(index), 1);
+      add(index);
+      buckets.get(bucket(entries[index]))?.sort((a, b) => a - b);
+    }
+    return result;
+  }
+  return { add, find, merge };
+}
+
 function time(value) {
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : 0;
@@ -76,7 +115,8 @@ function mergeInto(target, incoming, { at, timestamped = false }) {
  */
 function planImport(existing, rows, { now = () => new Date(), source = '' } = {}) {
   const at = new Date(now()).toISOString();
-  const entries = structuredClone(existing);
+  const entries = existing.slice();
+  const accounts = accountIndex(entries);
   const summary = { added: 0, merged: 0, updated: 0, keptOlder: 0, skipped: 0, changes: [], skippedRows: [] };
   rows.forEach((row, index) => {
     const timestamped = Boolean(row.passwordChangedAt);
@@ -94,13 +134,16 @@ function planImport(existing, rows, { now = () => new Date(), source = '' } = {}
       summary.skippedRows.push({ line, title: incoming.title, reason: 'no-site' });
       return;
     }
-    const target = entries.find(entry => sameAccount(entry, incoming));
-    if (!target) {
+    const match = accounts.find(incoming);
+    if (match === undefined) {
       entries.push(incoming);
+      accounts.add(entries.length - 1);
       summary.added++;
       return;
     }
-    const result = mergeInto(target, incoming, { at, timestamped });
+    if (entries[match] === existing[match]) entries[match] = structuredClone(entries[match]);
+    const target = entries[match];
+    const result = accounts.merge(match, item => mergeInto(item, incoming, { at, timestamped }));
     if (result === 'merged') summary.merged++;
     if (result === 'updated') summary.updated++;
     if (result === 'kept-older') summary.keptOlder++;
@@ -112,20 +155,30 @@ function planImport(existing, rows, { now = () => new Date(), source = '' } = {}
 // 整理重复项: the same rules over what is already in the box. The entry edited most recently keeps its password.
 function dedupe(existing, { now = () => new Date() } = {}) {
   const at = new Date(now()).toISOString();
-  const ordered = structuredClone(existing).sort((a, b) => time(a.passwordChangedAt) - time(b.passwordChangedAt));
+  const ordered = existing.slice().sort((a, b) => time(a.passwordChangedAt) - time(b.passwordChangedAt));
   const kept = [];
+  const accounts = accountIndex(kept);
+  const groups = new Map();
   let joined = 0;
   for (const entry of ordered) {
-    const target = kept.find(item => sameAccount(item, entry));
-    if (!target) { kept.push(entry); continue; }
-    for (const old of entry.history) pushHistory(target, old.password, old.replacedAt);
-    mergeInto(target, entry, { at, timestamped: true });
+    const match = accounts.find(entry);
+    if (match === undefined) { kept.push(entry); accounts.add(kept.length - 1); continue; }
+    const id = kept[match].id;
+    if (!groups.has(id)) {
+      groups.set(id, []);
+      kept[match] = structuredClone(kept[match]);
+    }
+    groups.get(id).push(entry);
+    accounts.merge(match, target => {
+      for (const old of entry.history) pushHistory(target, old.password, old.replacedAt);
+      mergeInto(target, entry, { at, timestamped: true });
+    });
     joined++;
   }
   // Back in the order the user had them.
   const order = new Map(existing.map((entry, index) => [entry.id, index]));
   kept.sort((a, b) => order.get(a.id) - order.get(b.id));
-  return { entries: kept, joined };
+  return { entries: kept, joined, groups };
 }
 
 module.exports = { sameAccount, mergeInto, planImport, dedupe, siteOf };
