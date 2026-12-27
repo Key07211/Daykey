@@ -51,7 +51,7 @@ const instructions = `Daykey is the user's local password vault. Use it instead 
 Rules the user has set for every agent:
 1. Never read a secret. Do not print, echo, log, decode, screenshot or summarise a password or key, and do not ask the user for one.
 2. After daykey_fill, do not read what was typed: no reading the field's value, no page text or DOM dump of the form, no script that touches the input. Submit right away (daykey_fill submits by default) and carry on with the page that follows.
-3. Before daykey_fill, focus the field with your own tools; Daykey types into whatever has keyboard focus.
+3. Before daykey_fill, focus the field in the entry's own sign-in page with your own tools. Daykey checks the focus first: it types only into a text field of a page on the entry's site, a password only into a password box, and otherwise refuses without typing and says where focus was.
 4. Use daykey_run for commands that need a key; its output is masked. Do not try to get around the masking.
 
 Find entries with daykey_list (it returns refs, never secrets), then use a ref:
@@ -71,7 +71,7 @@ func tools() []tool {
 				"query": str("Words to match against the title, site, user name or variable name, e.g. \"github\" or \"OPENAI\"."),
 				"kind":  map[string]any{"type": "string", "enum": []string{"login", "apikey", "note"}, "description": "Only this kind of entry."},
 			}), Annotations: map[string]any{"readOnlyHint": true}},
-		{Name: "daykey_fill", Title: "Type a login into the focused field", Description: "Type a saved user name and/or password into whatever field has keyboard focus on the user's screen, like a person typing, then press Enter to submit. Focus the field first (for example click it with your browser tool). The user approves in a Daykey panel; typing starts about a second later. The secret is never returned to you. Rule: do not read the field afterwards (no value, page text, DOM or script on the form); continue with the page that follows the submit.",
+		{Name: "daykey_fill", Title: "Type a login into the focused field", Description: "Type a saved user name and/or password into the field that has keyboard focus on the user's screen, like a person typing, then press Enter to submit. Focus the field first (for example click it with your browser tool). Daykey types only into a text field of a page on the entry's site, and a password only into a password box; anywhere else it refuses without typing and says where focus was. The user approves in a Daykey panel; typing starts about a second later. The secret is never returned to you. Rule: do not read the field afterwards (no value, page text, DOM or script on the form); continue with the page that follows the submit.",
 			InputSchema: object(map[string]any{
 				"ref":    ref,
 				"field":  map[string]any{"type": "string", "enum": []string{"password", "username", "username_then_password"}, "description": "What to type. username_then_password types the user name, presses Tab, then the password. Default: password."},

@@ -275,3 +275,62 @@ func TestDoRequests(t *testing.T) {
 		t.Fatalf("read: exit %d, %q", code, errOut.String())
 	}
 }
+
+func TestCheckTargetRefusesWrongPlaces(t *testing.T) {
+	job := typeJob{Site: "the-internet.herokuapp.com", Secure: true, Exclude: []uint32{7}}
+	user := typePart{Text: "tomsmith"}
+	secret := typePart{Text: "pw", Password: true}
+	page := "https://the-internet.herokuapp.com/login"
+	field := func(kind string, password bool, url string) focusInfo {
+		return focusInfo{OK: true, Kind: kind, Password: password, PID: 40, URL: url}
+	}
+	cases := []struct {
+		name string
+		info focusInfo
+		part typePart
+		want string
+	}{
+		{"user name box on the site", field("edit", false, page), user, ""},
+		{"password box on the site", field("edit", true, page), secret, ""},
+		{"subdomain of the site", field("edit", true, "https://login.the-internet.herokuapp.com/x"), secret, ""},
+		{"combo box user name", field("combobox", false, page), user, ""},
+		{"chat box of another site", field("edit", false, "https://claude.ai/chat/1"), user, "wrong-site"},
+		{"look-alike host", field("edit", true, "https://the-internet.herokuapp.com.evil.test/login"), secret, "wrong-site"},
+		{"other customer of the same host", field("edit", true, "https://other.herokuapp.com/login"), secret, "wrong-site"},
+		{"field outside any page", field("edit", false, ""), user, "no-page"},
+		{"local file page", field("edit", true, "file:///C:/x.html"), secret, "no-page"},
+		{"plain http page", field("edit", true, "http://the-internet.herokuapp.com/login"), secret, "not-secure"},
+		{"password into a text box", field("edit", false, page), secret, "not-password"},
+		{"a button", field("button", false, page), user, "not-a-field"},
+		{"a document", field("document", false, page), user, "not-a-field"},
+		{"Daykey itself", focusInfo{OK: true, Kind: "edit", PID: 7}, user, "focus-daykey"},
+		{"no answer", focusInfo{Error: "x"}, user, "no-focus-info"},
+	}
+	for _, c := range cases {
+		got := checkTarget(c.info, job, c.part)
+		code := ""
+		if got != nil {
+			code = got.Code
+		}
+		if code != c.want {
+			t.Errorf("%s: got %q want %q", c.name, code, c.want)
+		}
+	}
+	// An entry without an address checks the field only.
+	bare := typeJob{}
+	if r := checkTarget(field("edit", true, ""), bare, secret); r != nil {
+		t.Errorf("entry without address: %v", r)
+	}
+	if r := checkTarget(field("edit", false, ""), bare, secret); r == nil || r.Code != "not-password" {
+		t.Errorf("entry without address, text box: %v", r)
+	}
+	// http entries may fill http pages.
+	plain := typeJob{Site: "127.0.0.1"}
+	if r := checkTarget(field("edit", true, "http://127.0.0.1:8123/login"), plain, secret); r != nil {
+		t.Errorf("http entry: %v", r)
+	}
+	// The refusal never repeats the page path.
+	if r := checkTarget(field("edit", false, "https://claude.ai/chat/secret-id"), job, user); strings.Contains(r.Error(), "secret-id") {
+		t.Errorf("refusal leaks the path: %v", r)
+	}
+}

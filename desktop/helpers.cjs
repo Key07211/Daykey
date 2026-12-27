@@ -34,13 +34,40 @@ const TYPE_MESSAGES = {
   unsupported: 'Typing is only available on Windows.',
 };
 
+// Refusals from the bridge's check of the focused field (bridge/target.go). Nothing was typed into the place
+// focus was; the words say where that was, never what the field holds.
+const TARGET_CODES = new Set(['wrong-site', 'no-page', 'not-a-field', 'not-password', 'not-secure', 'focus-moved', 'no-focus-info']);
+
+function targetMessage(code, detail, site) {
+  const host = /(?:^|\s)host=(\S+)/.exec(detail)?.[1] || '';
+  const kind = /(?:^|\s)kind=(\S+)/.exec(detail)?.[1] || '';
+  const afterName = /(?:^|\s)after-username(?:\s|$)/.test(detail);
+  const again = 'Focus the right field in the sign-in page with your own tools and call daykey_fill again.';
+  let why;
+  switch (code) {
+    case 'wrong-site': why = `The focused field is on ${host || 'another site'}, not on ${site}`; break;
+    case 'no-page': why = 'The focused field is not inside a web page (for example a chat box or another app)'; break;
+    case 'not-a-field': why = `Keyboard focus is not on a text field${kind ? ` (it is on a ${kind})` : ''}`; break;
+    case 'not-password': why = 'The focused field is not a password box'; break;
+    case 'not-secure': why = `The page on ${host || 'this site'} is plain http, while the entry's address is https`; break;
+    case 'focus-moved': why = 'Focus moved to another window while Daykey was checking it'; break;
+    default: why = 'Daykey could not tell which field has keyboard focus'; break;
+  }
+  if (afterName) {
+    return `The user name was typed, then Tab was pressed. ${why}, so the password was not typed and nothing was sent. Focus the password box and call daykey_fill with field=password.`;
+  }
+  return `${why}, so nothing was typed. ${again}`;
+}
+
 /**
  * 代填: waits a moment after the user approves (so the approval click is over and the previous window is active
- * again), then lets the bridge type into the focused window. Typing into one of Daykey's own windows is refused.
+ * again), then lets the bridge type into the focused window. The bridge first checks, with UI Automation, that
+ * focus is on a text field in a page of the entry's site (and on a password box for a password), and refuses
+ * otherwise; typing into one of Daykey's own windows is refused too.
  */
-function createTyper({ binary, excludePids = () => [process.pid], delayMs = 900, platform = process.platform }) {
+function createTyper({ binary, excludePids = () => [process.pid], delayMs = 900, platform = process.platform, run = runHelper }) {
   return {
-    async type({ parts, submit }) {
+    async type({ parts, submit, site = '', secure = true }) {
       if (platform !== 'win32') {
         const error = new Error(TYPE_MESSAGES.unsupported);
         error.code = 'unsupported';
@@ -48,10 +75,18 @@ function createTyper({ binary, excludePids = () => [process.pid], delayMs = 900,
       }
       await new Promise(resolve => setTimeout(resolve, delayMs));
       try {
-        await runHelper(binary(), 'type', { parts, submit: Boolean(submit), exclude: excludePids() });
+        await run(binary(), 'type', { parts, submit: Boolean(submit), exclude: excludePids(), site, secure: Boolean(secure) }, { timeoutMs: 60000 });
       } catch (error) {
+        const detail = String(error.message || '').split(/\r?\n/)[0].slice(0, 200);
+        if (TARGET_CODES.has(error.code)) {
+          const wrapped = new Error(targetMessage(error.code, detail.slice(error.code.length).trim(), site || 'this entry\'s site'));
+          wrapped.code = 'wrong-target';
+          wrapped.detail = detail;
+          throw wrapped;
+        }
         const wrapped = new Error(TYPE_MESSAGES[error.code] || error.message);
         wrapped.code = error.code === 'focus-daykey' || error.code === 'no-focus' ? 'no-target' : 'type-failed';
+        wrapped.detail = detail;
         throw wrapped;
       }
     },
@@ -283,4 +318,4 @@ function watchDownloads({ dir, since = Date.now(), timeoutMs = 10 * 60 * 1000, o
   return { stop };
 }
 
-module.exports = { runHelper, runHelperJson, createTyper, createClipboard, installBridge, findBrowser, landingPage, openBrowserPage, watchDownloads, BROWSERS };
+module.exports = { targetMessage, runHelper, runHelperJson, createTyper, createClipboard, installBridge, findBrowser, landingPage, openBrowserPage, watchDownloads, BROWSERS };

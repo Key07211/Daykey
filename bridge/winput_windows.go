@@ -3,9 +3,11 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -94,40 +96,126 @@ func unicodeText(text string) error {
 	return nil
 }
 
-func foregroundPID() (uint32, bool) {
-	hwnd, _, _ := procGetForegroundWindow.Call()
-	if hwnd == 0 {
-		return 0, false
+// focusScript asks UI Automation for the focused control, then walks up to the web page around it (a Document)
+// and reads that page's address from its Value. Chromium builds its accessibility tree only once a client asks,
+// so a first answer that is not a field is read once more after a short wait. It prints one line of JSON.
+const focusScript = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$out = [ordered]@{ ok = $false; kind = ''; password = $false; pid = 0; url = '' }
+try {
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+  $auto = [System.Windows.Automation.AutomationElement]
+  $document = [System.Windows.Automation.ControlType]::Document
+  $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+  for ($try = 0; $try -lt 2; $try++) {
+    $focused = $auto::FocusedElement
+    if ($focused -eq $null) { throw 'nothing has focus' }
+    $current = $focused.Current
+    $out.kind = $current.ControlType.ProgrammaticName
+    $out.password = [bool]$current.IsPassword
+    $out.pid = [int]$current.ProcessId
+    $out.url = ''
+    $element = $focused
+    for ($i = 0; $i -lt 80 -and $element -ne $null; $i++) {
+      if ($element.Current.ControlType -eq $document) {
+        try { $out.url = [string]$element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } catch {}
+        break
+      }
+      $element = $walker.GetParent($element)
+    }
+    if ($out.kind -eq 'ControlType.Edit' -or $out.kind -eq 'ControlType.ComboBox') { break }
+    Start-Sleep -Milliseconds 400
+  }
+  $out.ok = $true
+} catch {
+  $out.error = $_.Exception.Message
+}
+$out | ConvertTo-Json -Compress
+`
+
+// readFocus runs focusScript in a hidden PowerShell. It never types and never reads a field's value.
+func readFocus() focusInfo {
+	units := utf16.Encode([]rune(focusScript))
+	raw := make([]byte, len(units)*2)
+	for i, unit := range units {
+		raw[i*2] = byte(unit)
+		raw[i*2+1] = byte(unit >> 8)
 	}
-	var pid uint32
-	procGetWindowThreadProcessID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
-	return pid, true
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", base64.StdEncoding.EncodeToString(raw))
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+	done := make(chan struct{})
+	var output []byte
+	var runErr error
+	go func() {
+		output, runErr = cmd.Output()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		if cmd.Process != nil {
+			cmd.Process.Kill()
+		}
+		<-done
+		return focusInfo{Error: "UI Automation did not answer in 15 s"}
+	}
+	if runErr != nil && len(output) == 0 {
+		return focusInfo{Error: "UI Automation failed: " + runErr.Error()}
+	}
+	var parsed struct {
+		OK       bool   `json:"ok"`
+		Error    string `json:"error"`
+		Kind     string `json:"kind"`
+		Password bool   `json:"password"`
+		PID      uint32 `json:"pid"`
+		URL      string `json:"url"`
+	}
+	text := strings.TrimSpace(strings.TrimPrefix(string(output), "\ufeff"))
+	if i := strings.LastIndex(text, "\n"); i >= 0 {
+		text = strings.TrimSpace(text[i+1:])
+	}
+	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+		return focusInfo{Error: "UI Automation gave no answer"}
+	}
+	return focusInfo{OK: parsed.OK, Error: parsed.Error, Kind: kindOf(parsed.Kind), Password: parsed.Password, PID: parsed.PID, URL: parsed.URL}
 }
 
-type typeJob struct {
-	Parts   []string `json:"parts"`
-	Submit  bool     `json:"submit"`
-	Exclude []uint32 `json:"exclude"`
+func foregroundHandle() uintptr {
+	hwnd, _, _ := procGetForegroundWindow.Call()
+	return hwnd
 }
 
-// typeCLI types the parts (Tab between them) into the window that has focus, unless that window is Daykey's.
-// The job arrives on stdin so the secret is never on a command line.
+// focusTarget reads the focus and checks it for part. The window in front must stay the same while UI Automation
+// is read, so focus cannot slip to another window between the check and the first key.
+func focusTarget(job typeJob, part typePart) (uintptr, *refusal) {
+	before := foregroundHandle()
+	if before == 0 {
+		return 0, &refusal{Code: "no-focus"}
+	}
+	info := readFocus()
+	if refused := checkTarget(info, job, part); refused != nil {
+		return 0, refused
+	}
+	if foregroundHandle() != before {
+		return 0, &refusal{Code: "focus-moved"}
+	}
+	return before, nil
+}
+
+func refuse(r *refusal) int {
+	fmt.Fprintln(os.Stderr, r.Error())
+	return 3
+}
+
+// typeCLI types the parts (Tab between them) into the focused field, after checking each time that focus is on
+// a text field, in a page of the entry's site, and on a password box for a password. Nothing is typed into a
+// window it cannot check. The job arrives on stdin so the secret is never on a command line.
 func typeCLI() int {
 	var job typeJob
 	if err := json.NewDecoder(os.Stdin).Decode(&job); err != nil || len(job.Parts) == 0 {
 		fmt.Fprintln(os.Stderr, "bad-job")
 		return 2
-	}
-	pid, ok := foregroundPID()
-	if !ok {
-		fmt.Fprintln(os.Stderr, "no-focus")
-		return 3
-	}
-	for _, excluded := range job.Exclude {
-		if pid == excluded {
-			fmt.Fprintln(os.Stderr, "focus-daykey")
-			return 3
-		}
 	}
 	for i, part := range job.Parts {
 		if i > 0 {
@@ -135,9 +223,19 @@ func typeCLI() int {
 				fmt.Fprintln(os.Stderr, "blocked")
 				return 4
 			}
-			time.Sleep(30 * time.Millisecond)
+			time.Sleep(200 * time.Millisecond)
 		}
-		if err := unicodeText(part); err != nil {
+		window, refused := focusTarget(job, part)
+		if refused != nil {
+			if i > 0 {
+				refused.Detail = strings.TrimSpace("after-username " + refused.Detail)
+			}
+			return refuse(refused)
+		}
+		if foregroundHandle() != window {
+			return refuse(&refusal{Code: "focus-moved"})
+		}
+		if err := unicodeText(part.Text); err != nil {
 			fmt.Fprintln(os.Stderr, "blocked")
 			return 4
 		}
@@ -146,6 +244,21 @@ func typeCLI() int {
 		time.Sleep(30 * time.Millisecond)
 		send(key(vkReturn))
 	}
+	return 0
+}
+
+// focusCLI prints what Daykey would see before typing (kind of control, password box or not, page address),
+// after an optional wait in seconds so the user can click a field first. It never types and reads no values.
+func focusCLI(args []string) int {
+	if len(args) > 0 {
+		var seconds int
+		fmt.Sscanf(args[0], "%d", &seconds)
+		if seconds > 0 && seconds <= 60 {
+			time.Sleep(time.Duration(seconds) * time.Second)
+		}
+	}
+	text, _ := json.Marshal(readFocus())
+	fmt.Println(string(text))
 	return 0
 }
 

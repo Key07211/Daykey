@@ -4,6 +4,7 @@
 //	daykey-bridge run -e NAME[=ref] -- cmd  runs cmd with secrets in its environment, output masked
 //	daykey-bridge do AGENT VERB [key=value] one request, then exits: what an agent with the Daykey skill uses
 //	daykey-bridge status                    prints whether Daykey is running and unlocked
+//	daykey-bridge focus [SECONDS]           prints the focused control and its page address, types nothing
 //
 // The bridge holds no secrets of its own. It forwards each request to the app over a local pipe with the token
 // from bridge.json; the app asks the user, and only then types, copies or hands over a secret for a command.
@@ -14,7 +15,7 @@ import (
 	"os"
 )
 
-var version = "0.3.0"
+var version = "0.3.1"
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `Daykey bridge `+version+`
@@ -23,6 +24,7 @@ func usage() {
   daykey-bridge run [-e NAME[=ref]]... [--cwd DIR] -- COMMAND [ARGS...]
   daykey-bridge do claude|codex|gemini VERB [key=value ...]
   daykey-bridge status
+  daykey-bridge focus [SECONDS]
   daykey-bridge version`)
 }
 
@@ -54,6 +56,9 @@ func main() {
 	case "type":
 		// Used by the Daykey app itself: types the job read from stdin into the focused window.
 		os.Exit(typeCLI())
+	case "focus":
+		// Shows what Daykey sees before typing: the focused control and the page around it. Types nothing.
+		os.Exit(focusCLI(os.Args[2:]))
 	case "nav":
 		// Used by the Daykey app itself: sends a browser window it just opened to one of the browser's own pages.
 		os.Exit(navCLI())
