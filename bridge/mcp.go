@@ -51,12 +51,12 @@ const instructions = `Daykey is the user's local password vault. Use it instead 
 
 Rules the user has set for every agent:
 1. Never read a secret. Do not print, echo, log, decode, screenshot or summarise a password or key, and do not ask the user for one.
-2. After daykey_fill, do not read what was typed: no reading the field's value, no page text or DOM dump of the form, no script that touches the input. Submit right away (daykey_fill submits by default) and carry on with the page that follows.
-3. Before daykey_fill, focus the field in the entry's own sign-in page with your own tools. Daykey checks the focus first: it types only into a text field of a page on the entry's site, a password only into a password box, and otherwise refuses without typing and says where focus was.
+2. After daykey_fill, do not read what was typed: no reading the field's value, no page text or DOM dump of the form, no script that touches the input. In browser mode do not submit independently. Only continue after the user chooses to submit.
+3. For web logins use daykey_fill field=browser on a site enabled in the paired extension. It fills and verifies both fields. Never retry a failed browser fill via typing or copy. Only for legacy keyboard mode, focus the field in the entry's own sign-in page with your own tools. Daykey checks the focus first: it types only into a text field of a page on the entry's site, a password only into a password box, and otherwise refuses without typing and says where focus was.
 4. Use daykey_run for commands that need a key; its output is masked. Do not try to get around the masking.
 
 Find entries with daykey_list (it returns refs, never secrets), then use a ref:
-- daykey_fill types a login into the focused field and presses Enter;
+- daykey_fill fills and verifies the active form with field=browser, or types in legacy keyboard mode;
 - daykey_run runs a command with secrets in environment variables and returns the output with secrets masked;
 - daykey_copy puts a secret on the clipboard for 30 seconds.
 The user approves each request in a Daykey panel, and every request is logged.
@@ -72,11 +72,11 @@ func tools() []tool {
 				"query": str("Words to match against the title, site, user name or variable name, e.g. \"github\" or \"OPENAI\"."),
 				"kind":  map[string]any{"type": "string", "enum": []string{"login", "apikey", "note"}, "description": "Only this kind of entry."},
 			}), Annotations: map[string]any{"readOnlyHint": true}},
-		{Name: "daykey_fill", Title: "Type a login into the focused field", Description: "Type a saved user name and/or password into the field that has keyboard focus on the user's screen, like a person typing, then press Enter to submit. Focus the field first (for example click it with your browser tool). Daykey types only into a text field of a page on the entry's site, and a password only into a password box; anywhere else it refuses without typing and says where focus was. The user approves in a Daykey panel; typing starts about a second later. The secret is never returned to you. Rule: do not read the field afterwards (no value, page text, DOM or script on the form); continue with the page that follows the submit.",
+		{Name: "daykey_fill", Title: "Fill a login", Description: "For web logins use field=browser. A paired Daykey extension verifies the active HTTPS page and both fields, asks the user, then reports verified and submitted. Never read the form, retry via another method or assume sign-in succeeded. Other fields use the legacy focused keyboard method.",
 			InputSchema: object(map[string]any{
 				"ref":    ref,
-				"field":  map[string]any{"type": "string", "enum": []string{"password", "username", "username_then_password"}, "description": "What to type. username_then_password types the user name, presses Tab, then the password. Default: password."},
-				"submit": map[string]any{"type": "boolean", "description": "Press Enter after typing. Default: true, except for field=username (a user-name-only step). Pass false only when more fields must be filled before the form can be sent."},
+				"field":  map[string]any{"type": "string", "enum": []string{"browser", "password", "username", "username_then_password"}, "description": "Use browser for both fields via the extension. In keyboard mode username_then_password types the user name, presses Tab, then the password. Default: password."},
+				"submit": map[string]any{"type": "boolean", "description": "Browser mode defaults to false. True offers a separate submit choice. Keyboard default: true, except for field=username (a user-name-only step). Pass false only when more fields must be filled before the form can be sent."},
 			}, "ref")},
 		{Name: "daykey_run", Title: "Run a command with secrets", Description: "Run a shell command with saved secrets in environment variables, without seeing them. On Windows the command runs in PowerShell (refer to $env:NAME); elsewhere in sh ($NAME). Map each variable to a ref, or to \"\" to use the API key saved under that variable name. Output (stdout and stderr, up to 64 KB each) comes back with every secret replaced by [daykey:NAME]. The user approves the command in a Daykey panel.",
 			InputSchema: object(map[string]any{

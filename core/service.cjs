@@ -23,13 +23,13 @@ function text(value, limit = 500) {
 /**
  * What agents may do with the vault. Every request names the agent, is checked against that entry's settings,
  * asks the user (unless they said "12 小时内不再问" for this agent, entry and action) and is written to the
- * access log without the secret. Secrets leave only through the typer, the clipboard, or the environment of a
+ * access log without the secret. Secrets leave only through the paired extension, the typer, the clipboard, or the environment of a
  * command the bridge starts; only daykey_read on an entry the user opened for reading returns one as text.
  *
  * `ask` is the right-side panel: unlock(request) → boolean, confirm(request) → 'once' | 'grant' | 'deny',
  * propose(request) → the new entry or null.
  */
-function createService({ vault, session, ask, typer, clipboard, settings = () => ({}), onAuditFailure = () => {}, version = '0.0.0' }) {
+function createService({ vault, session, ask, browser, typer, clipboard, settings = () => ({}), onAuditFailure = () => {}, version = '0.0.0' }) {
   const grants = new Set();
 
   let auditFailures = 0;
@@ -126,6 +126,13 @@ function createService({ vault, session, ask, typer, clipboard, settings = () =>
     async fill(agent, args) {
       await ensureOpen(agent, 'fill');
       const entry = entryFor(agent, args?.ref);
+      if (args?.field === 'browser') {
+        if (!browser) throw new ServiceError('no-browser', 'Connect the Daykey extension first.');
+        const context = checkRequest();
+        context.targets = [[entry.id, vault.stamp(entry.id)]];
+        return browser.agentFill({ entry, agent, context, submit: args.submit });
+      }
+      if (args.field !== undefined && !FIELDS.includes(args.field)) throw new ServiceError('bad-request', 'Unknown fill mode.');
       const field = FIELDS.includes(args?.field) ? args.field : 'password';
       if (field !== 'password' && !entry.username) throw new ServiceError('bad-request', 'This entry has no user name.');
       if (field !== 'username' && !entry.password) throw new ServiceError('bad-request', 'This entry has no password.');

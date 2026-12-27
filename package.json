@@ -1,6 +1,6 @@
 {
   "name": "daykey",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "private": true,
   "description": "Daykey · 本地密码箱，让 Claude、Codex、Gemini 用密码而不读密码",
   "main": "desktop/main.cjs",
@@ -12,6 +12,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "bridge:build": "node scripts/build-bridge.mjs",
+    "test:extension": "node scripts/probe-extension.mjs chromium && node scripts/probe-extension.mjs msedge",
     "test": "node --test --test-concurrency=1 tests/*.test.mjs",
     "desktop": "electron .",
     "desktop:preview": "npm run build && npm run bridge:build && electron .",
@@ -24,6 +25,7 @@
     "@vitejs/plugin-react": "^5.0.0",
     "electron": "^44.5.1",
     "electron-builder": "^26.15.3",
+    "playwright": "1.66.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "vite": "^7.1.0"
@@ -45,6 +47,10 @@
       "package.json"
     ],
     "extraResources": [
+      {
+        "from": "extension",
+        "to": "extension"
+      },
       {
         "from": "build/bin",
         "to": "bin"

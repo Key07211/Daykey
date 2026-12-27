@@ -1,0 +1,19 @@
+* { box-sizing: border-box; }
+body { width: 320px; margin: 0; padding: 18px; color: #202531; background: #f7f9ff; font: 14px/1.55 "Segoe UI", "Microsoft YaHei", sans-serif; }
+header, label, form { display: flex; align-items: center; gap: 9px; }
+header { font-size: 19px; font-weight: 650; }
+svg { width: 30px; background: #244bc2; color: white; padding: 5px; border-radius: 10px; }
+#status { margin-left: auto; font-size: 12px; color: #43526e; background: #e7edfb; border-radius: 16px; padding: 3px 10px; }
+#status[data-ready=true] { background: #d7f5ea; color: #106147; }
+section { margin: 16px 0 0; }
+strong { display: block; overflow-wrap: anywhere; }
+p { color: #4f5e79; font-size: 13px; margin-bottom: 0; }
+#help { margin-bottom: 10px; }
+button, input { font: inherit; border-radius: 9px; padding: 9px 12px; border: 1px solid #c8d4ef; }
+button { background: #244bc2; color: white; font-weight: 600; cursor: pointer; border: none; }
+button:hover { background: #16369b; }
+button:disabled { opacity: .6; cursor: default; }
+#fill { width: 100%; margin: 12px 0; }
+input[type=text] { flex: 1; width: 100px; letter-spacing: 4px; }
+input[type=checkbox] { accent-color: #244bc2; margin: 0; }
+label { font-size: 13px; }

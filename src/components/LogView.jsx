@@ -7,7 +7,7 @@ const ACTIONS = {
   read: ['读明文', 'read as text'], propose: ['新建条目', 'saved new'], status: ['查看状态', 'status'],
 };
 const RESULTS = { ok: ['完成', 'done'], denied: ['拒绝', 'declined'], error: ['失败', 'failed'] };
-const AGENTS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', cli: 'daykey run' };
+const AGENTS = { browser: 'Daykey', claude: 'Claude', codex: 'Codex', gemini: 'Gemini', cli: 'daykey run' };
 
 // 取用记录: kept inside the encrypted vault, never with a secret in it.
 export function LogView({ state }) {

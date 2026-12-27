@@ -35,3 +35,7 @@ func killTree(cmd *exec.Cmd) {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 }
+
+func dialNative(address string, timeout time.Duration) (io.ReadWriteCloser, error) {
+	return dial(address, timeout)
+}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { call } from '../api.js';
 import { useT, errorText } from '../i18n.js';
 import { useToast } from './shared.jsx';
@@ -45,6 +45,13 @@ function ChangeMaster({ toast }) {
 export function SettingsView({ state }) {
   const t = useT();
   const settings = state.settings;
+  const [pairing, setPairing] = useState(null);
+  useEffect(() => {
+    if (!pairing) return;
+    const timer = setTimeout(() => setPairing(null), Math.max(0, pairing.expires - Date.now()));
+    return () => clearTimeout(timer);
+  }, [pairing]);
+  useEffect(() => { if (!state.browser?.pairing) setPairing(null); }, [state.browser?.pairing, state.browser?.paired]);
   const [toast, toastView] = useToast();
   const set = patch => call('settings:set', { patch });
   return (
@@ -71,6 +78,29 @@ export function SettingsView({ state }) {
           {t('开机时启动 Daykey，并在屏幕右边弹出解锁面板', 'Start Daykey with Windows and slide in the unlock panel')}
         </label>
       </section>
+      {state.browser && <section className="card col">
+        <div className="head">{t('浏览器自动填充', 'Browser autofill')} · Chrome / Edge</div>
+        <div className="muted small">{t('仅限 HTTPS 登录页。每次由你确认账号，默认只填写。', 'HTTPS sign-in pages only. Confirm the account each time. Fill only by default.')}</div>
+        <div>{t('已配对', 'Paired')} {state.browser.paired} · {t('在线', 'Connected')} {state.browser.connected}</div>
+        <div className="row-flex wrap">
+          <button className="btn primary" onClick={async () => {
+            try { setPairing(await call('browser:pair')); }
+            catch (error) { toast(errorText(error, t)); }
+          }}>{t('设置扩展并生成配对码', 'Set up extension and get code')}</button>
+          {!!state.browser.paired && <button className="btn" onClick={async () => {
+            if (window.confirm(t('断开所有已配对浏览器？', 'Forget all paired browsers?'))) {
+              await call('browser:forget'); setPairing(null);
+            }
+          }}>{t('取消所有配对', 'Forget all')}</button>}
+        </div>
+        {pairing && <div className="card deep col">
+          <div>{t('在 chrome://extensions 或 edge://extensions 打开开发者模式，选择「加载已解压的扩展程序」，加载以下文件夹。', 'Enable developer mode at chrome://extensions or edge://extensions. Choose Load unpacked and select this folder.')}</div>
+          <div className="code small" style={{ userSelect: 'text' }}>{pairing.folder}</div>
+          <button className="btn" onClick={() => navigator.clipboard.writeText(pairing.folder)}>{t('复制文件夹路径', 'Copy folder path')}</button>
+          <div>{t('点击浏览器工具栏的 Daykey，输入下方一次性配对码。有效期 3 分钟，仅在扩展内输入。', 'Open Daykey in the browser toolbar. Enter this one-time code only in the extension within 3 minutes.')}</div>
+          <b className="mono" style={{ fontSize: 24, letterSpacing: 4 }}>{pairing.code}</b>
+        </div>}
+      </section>}
       <ChangeMaster toast={toast} />
       <section className="card col">
         <div className="head">{t('关于', 'About')}</div>

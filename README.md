@@ -10,7 +10,7 @@ Daykey 是一个只在本机运行的 Windows 密码箱。Claude、Codex、Gemin
 
 ![主窗口，浅色和深色轮流显示](docs/media/looks.webp)
 
-**Windows x64 · v0.3.2 · 中文 / English · 只存在本机**
+**Windows x64 · v0.4.0 · 中文 / English · 只存在本机**
 
 ## 下载
 
@@ -18,6 +18,21 @@ Daykey 是一个只在本机运行的 Windows 密码箱。Claude、Codex、Gemin
 - **[便携版（Daykey-Portable.exe）](https://github.com/Key07211/Daykey/releases/latest/download/Daykey-Portable.exe)**：不用安装，直接运行
 
 [Releases](https://github.com/Key07211/Daykey/releases/latest) 页面上还有带版本号的同名文件和 SHA-256 校验文件。程序还没有签名，Windows 第一次可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。第一次打开时设一个主密码，然后在「导入导出」里导入浏览器或其他密码管理器的导出文件，在「连接 agent」里一键连上 Claude、Codex、Gemini。
+
+## Chrome 和 Edge 自动填充（0.4.0）
+
+需要配套的 0.4.0 桌面端。开发分支的版本可能比上方的正式下载更新。无需复制密码或把光标放到输入框。
+
+1. 打开并解锁 Daykey，在「设置 → 浏览器自动填充」点「设置扩展并生成配对码」。此操作把扩展复制到本机 Daykey 的 extension 目录，向当前 Windows 用户的 Chrome 和 Edge 注册本地消息主机。
+2. 到 `chrome://extensions` 或 `edge://extensions` 打开开发者模式，点「加载已解压的扩展程序」，选择 Daykey 显示的目录。更新后重新执行设置并在浏览器中重新加载扩展。
+3. 点击浏览器工具栏的 Daykey，把 8 位一次性配对码输入扩展。有效期 3 分钟。每个浏览器配置单独配对，最多 8 个。可在 Daykey 设置中取消所有配对。
+4. 打开 HTTPS 登录页，点击扩展中的「填写账号和密码」。在 Daykey 面板核对完整网址来源，选择账号，点「仅填写并核对」。如需提交，可明确选择「核对后尝试提交」。
+
+**Agent 使用**　在扩展中勾选「允许 Agent 请求填写本站」，按浏览器提示授予该网站权限。随后在该页面使用 `daykey_fill` 的 `field=browser`，例如 `daykey-bridge do codex fill ref=k_ab12cd34 field=browser`。条目权限和暂停设置继续生效，每次都要确认。只有显式传入 `submit=true` 时，面板才会提供提交选项。关闭网站授权可以停止 Agent 请求。
+
+**验证范围**　复用 Dayjob 的表单识别逻辑。仅支持当前标签页顶层文档内、账号和密码同屏的单一登录表单。条目网址必须与当前 HTTPS 来源相同（含主机名及端口）。不跨子域、iframe 或浏览器猜测，不覆盖已有密码或不一致的用户名。注册、密码重设、多个可见密码框和无法确认的表单会停止。账号或密码含非 ASCII 字符时要求表单使用 UTF-8，避免提交时内容被改写。分步登录、验证码和通行密钥需要用户自行处理。不会自动改用键盘输入。
+
+扩展在隔离脚本中触发输入事件，等待网页更新，复核原来的两个字段仍保留正确的值。`verified` 表示通过这次复核，`submitted` 表示触发了同源 POST 表单的提交事件。网站仍可能阻止提交、稍后更改字段或拒绝登录。请以网站的结果为准。目标网页能够读取填入的内容，请只在可信网站批准操作。密码不写入扩展存储、日志或 Agent 的填写回执。
 
 ## 它怎么保护密码
 
@@ -51,7 +66,7 @@ agent 能用的工具（按需时去掉 `daykey_` 前缀就是命令名）：
 | 工具 | 做什么 | 密码会进对话吗 |
 |---|---|---|
 | `daykey_list` | 搜索条目，返回编号、名称、网站、账号 | 不会 |
-| `daykey_fill` | 把账号或密码打进当前有光标的输入框，默认马上按 Enter 提交（只填账号的一步除外）。打字前先检查光标：必须在该条目网站的网页输入框里，密码只打进密码框，否则不打字并说明光标在哪 | 不会 |
+| `daykey_fill` | `field=browser` 由扩展填写并核对两项。旧键盘模式把账号或密码打进当前有光标的输入框，默认马上按 Enter 提交（只填账号的一步除外）。打字前先检查光标：必须在该条目网站的网页输入框里，密码只打进密码框，否则不打字并说明光标在哪 | 不会 |
 | `daykey_run` | 运行一条命令，把密钥放进环境变量；输出里的密钥（包括 base64、URL 编码等形式）会换成 `[daykey:名字]` | 不会 |
 | `daykey_copy` | 复制到剪贴板，30 秒后清除，不进 Win+V 历史 | 不会 |
 | `daykey_propose` | 请你存一个新条目，你在面板里输入密码，agent 只拿到编号 | 不会 |
@@ -106,6 +121,8 @@ npm run package:win      # Windows 安装版和免安装版，输出到 release/
 `--smoke-test <结果.json>` 会用一个临时目录启动真实程序：建密码箱、检查 DPAPI 封装、通过真实的桥做一次 MCP 会话，并把主窗口和面板的浅色、深色截图存到结果旁边。CI 每次都会在 Windows 上跑一遍。README 里的图也来自真实程序，条目都是编出来的示例。
 
 图标的原图是 `desktop/assets/icon.svg`。界面用系统自带的字体。
+
+扩展验收在 Windows 上运行 `npm run bridge:build`、`npx playwright install chromium --no-shell` 和 `npm run test:extension`。使用 Chrome for Testing、已安装的 Edge、临时配置和合成数据。脚本仅向测试配置预授予虚构站点权限，临时注册随机命名的消息主机，结束时移除。
 
 ## 还没做的
 

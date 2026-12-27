@@ -15,7 +15,7 @@ import (
 	"os"
 )
 
-var version = "0.3.2"
+var version = "0.4.0"
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `Daykey bridge `+version+`
@@ -34,6 +34,10 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case extensionOrigin:
+		if nativeHost(os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
 	case "mcp":
 		agent := "claude"
 		if len(os.Args) > 2 {

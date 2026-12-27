@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Daykey",
+  "version": "0.4.0",
+  "description": "Fill and verify a login with the Daykey desktop vault. 在本机确认、填写并核对登录表单。",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzIh6uo9ey0aJWaZTOCc2WNj37hWARdngHgccppChnYZ92SPq370t8U/aeDOfdKezxBWORFZWn0ZgUZ+2TBASqSgVzW76BmyndNVO3XcCrALal78EHgKCxxa0hyANM6mNzErSAq+sjOzeu5NRt5BQ/kl5tQOaKozblEnyAi5jDR9S3bEQNBQ+hiEHp5Hk5xeUJgqjyElBq2OIWW5XIjG3ZtERSuhug7tq1NPn3cKOcPl8t4h8j8T2akybp1czvldgrYVEoNoIyJgnyKF3DC3H9WP2urJBjccYj0kZSSLB1kfAW8VYCk8wmIb/+FcLOJqR5dCJJh21JSBcuXo3bbKC3QIDAQAB",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging",
+    "alarms"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Daykey"
+  }
+}

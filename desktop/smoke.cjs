@@ -176,6 +176,22 @@ async function run(ctx) {
 
       }
     }
+    if (process.platform === 'win32') {
+      const setup = await main.webContents.executeJavaScript("window.daykey.invoke('browser:pair')");
+      check('extension packaged and pairing available', setup.ok && /^\d{8}$/.test(setup.value.code) &&
+        fs.existsSync(path.join(setup.value.folder, 'manifest.json')) && setup.value.folder.startsWith(userData));
+      const pending = ask.confirm({ op: 'browser', agentName: 'Daykey', origin: 'https://demo.example',
+        entries: [{ ref: github.id, title: 'Demo', username: 'test@example.test' }], allowSubmit: true });
+      await wait(500);
+      const panel = getPanel();
+      const shown = await panel.webContents.executeJavaScript("document.querySelector('#account')?.value");
+      check('desktop account selection', shown === github.id);
+      if (shown === github.id) await panel.webContents.executeJavaScript("document.querySelector('.btn.primary.big-btn')?.click()");
+      else ask.cancelAll();
+      const answer = await Promise.race([pending, wait(2000)]);
+      check('approval bound to account, no implicit submit', answer?.ref === github.id && answer.submit === false);
+      ask.cancelAll();
+    }
     check('main window rendered', Boolean(getMain()) && !getMain().isDestroyed());
   } catch (error) {
     check('smoke run', false, error.stack || error.message);

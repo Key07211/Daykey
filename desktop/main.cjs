@@ -11,6 +11,8 @@ const { createVault, readBackup, checkMaster } = require('../core/vault.cjs');
 const { listView } = require('../core/entries.cjs');
 const { health, tier } = require('../core/strength.cjs');
 const { createSession } = require('../core/session.cjs');
+const { createBrowser } = require('../core/browser.cjs');
+const { registerHost, extensionFolder } = require('./native.cjs');
 const { createService } = require('../core/service.cjs');
 const { createPipeServer, pipeAddress, writeBridgeConfig } = require('../core/pipe-server.cjs');
 const { createAgents, cmdQuote } = require('../core/agents.cjs');
@@ -81,6 +83,8 @@ let secretClipboard;
 let agents;
 let bridge = { path: null };
 let pipeServer = null;
+let browser = null;
+let browserAuditFailures = 0;
 let mainWindow = null;
 let panelWindow = null;
 let tray = null;
@@ -126,7 +130,8 @@ function state() {
     unlocked: vault.unlocked(),
     locksAt: session.endsAt(),
     count: vault.info().count,
-    auditFailures: service?.auditFailures() || 0,
+    auditFailures: (service?.auditFailures() || 0) + browserAuditFailures,
+    browser: browser?.state(),
     undoId: vault.undoId(),
     canUndo: vault.unlocked() ? vault.canUndo() : false,
     sealed: Boolean(outerSeal()),
@@ -154,6 +159,7 @@ function afterUnlock() {
 }
 
 function lockVault() {
+  browser?.cancel();
   pipeServer?.cancelAll();
   vault.lock();
   session.stop();
@@ -251,7 +257,7 @@ function showPanel(head) {
   };
   if (window.webContents.isLoading()) window.webContents.once('did-finish-load', send);
   else send();
-  slidePanel(true, { focus: head.type !== 'confirm' });
+  slidePanel(true, { focus: head.type !== 'confirm' || (head.op === 'browser' && head.entries.length > 1) });
 }
 
 function hidePanel() {
@@ -278,7 +284,11 @@ function updateTray() {
     { label: t('打开 Daykey', 'Open Daykey'), click: () => createMainWindow() },
     open ? { label: t('立即上锁', 'Lock now'), click: lockVault } : { label: t('解锁…', 'Unlock…'), click: () => askUnlock('tray') },
     { label: settings.get().agentsPaused ? t('恢复 agent 取用', 'Resume agent access') : t('暂停 agent 取用', 'Pause agent access'),
-      click: () => { settings.update({ agentsPaused: !settings.get().agentsPaused }); broadcast(); } },
+      click: () => {
+          const next = settings.update({ agentsPaused: !settings.get().agentsPaused });
+          if (next.agentsPaused) { browser?.cancel(); pipeServer?.cancelAll(); service.clearGrants(); }
+          broadcast();
+        } },
     { type: 'separator' },
     { label: t('退出', 'Quit'), click: () => { quitting = true; app.quit(); } },
   ]));
@@ -447,6 +457,20 @@ function startGuided(target) {
 }
 
 function registerIpc() {
+  handle('browser:pair', 'main', () => {
+    needOpen();
+    if (!browser || !bridge.path || bridge.error) throw new Error('Browser connection unavailable.');
+    const source = path.join(app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '..'), 'extension');
+    const folder = extensionFolder(source, bridge.path);
+    if (!SMOKE) registerHost(bridge.path);
+    return { folder, ...browser.pair() };
+  });
+  handle('browser:forget', 'main', () => { needOpen(); browser?.forget(); broadcast(); return true; });
+  handle('browser:answer', 'panel', ({ id, ref, submit }) => {
+    const request = ask.current();
+    if (request?.id !== id || request.op !== 'browser' || !request.entries.some(e => e.ref === ref)) return false;
+    return ask.answer(id, { ref, submit: submit === true && request.allowSubmit });
+  });
   handle('app:state', 'any', () => state());
   handle('app:quit', 'main', () => { quitting = true; app.quit(); });
   handle('window:minimize', 'main', () => mainWindow.minimize());
@@ -588,6 +612,7 @@ function registerIpc() {
     const before = settings.get();
     const next = settings.update(patch || {});
     if (next.agentsPaused && !before.agentsPaused) {
+      browser?.cancel();
       pipeServer?.cancelAll();
       service.clearGrants();
     }
@@ -648,7 +673,18 @@ async function boot() {
   typer = SMOKE ? { type() { throw new Error('No typing during smoke tests.'); } } : createTyper({ binary: () => bridge.path, excludePids: () => [process.pid] });
   secretClipboard = SMOKE ? { clearNow() {}, copy() { throw new Error('No clipboard during smoke tests.'); } }
     : createClipboard({ clipboard, binary: () => bridge.path });
-  service = createService({ vault, session, ask, typer, clipboard: secretClipboard, onAuditFailure: broadcast, settings: () => settings.get(), version: VERSION });
+  if (WIN && bridge.path && !bridge.error) {
+    browser = createBrowser({ vault, session, ask, settings: () => settings.get(), notify: broadcast,
+      keysFile: path.join(userData, 'browser-keys.json'), auditFailure: () => { browserAuditFailures++; broadcast(); } });
+    try {
+      const address = await browser.listen();
+      fs.writeFileSync(path.join(path.dirname(bridge.path), 'browser.json'), JSON.stringify({ pipe: address }));
+    } catch {
+      await browser.close();
+      browser = null; // A browser setup error must not prevent access to the vault.
+    }
+  }
+  service = createService({ vault, session, ask, browser, typer, clipboard: secretClipboard, onAuditFailure: broadcast, settings: () => settings.get(), version: VERSION });
   agents = createAgents({
     home: SMOKE ? userData : os.homedir(), appData: SMOKE ? userData : app.getPath('appData'), localAppData: SMOKE ? userData : process.env.LOCALAPPDATA, bridgePath: bridge.path || bridgeTarget(), exec, which,
   });
@@ -677,7 +713,7 @@ app.on('before-quit', event => {
   resetImport();
   ask?.cancelAll();
   secretClipboard?.clearNow();
-  const closed = pipeServer?.close();
+  const closed = Promise.allSettled([pipeServer?.close(), browser?.close()]);
   vault?.lock();
   Promise.resolve(closed).finally(() => { drained = true; app.quit(); });
 });
