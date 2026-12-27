@@ -57,7 +57,7 @@ function Unlock({ lang, request }) {
     event.preventDefault();
     setBusy(true);
     setError('');
-    try { await call('panel:unlock', { master }); setMaster(''); } catch (caught) { setError(errorText(caught, t)); }
+    try { await call('panel:unlock', { id: request.id, master }); setMaster(''); } catch (caught) { setError(errorText(caught, t)); }
     setBusy(false);
   }
   return (

@@ -9,7 +9,6 @@ const DEFAULTS = Object.freeze({
   lockHours: 12,
   autostart: true,
   agentsPaused: false,
-  deleteGuidedExport: true,
 });
 
 /**
@@ -30,18 +29,31 @@ function createSettings(file) {
       lockHours: [1, 4, 8, 12, 24].includes(Number(input.lockHours)) ? Number(input.lockHours) : DEFAULTS.lockHours,
       autostart: input.autostart !== false,
       agentsPaused: input.agentsPaused === true,
-      deleteGuidedExport: input.deleteGuidedExport !== false,
     };
   }
 
   function update(patch) {
-    current = clean({ ...current, ...patch });
+    const next = clean({ ...current, ...patch });
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${JSON.stringify(current, null, 2)}\n`);
-    return current;
+    const temp = file + '.' + require('node:crypto').randomUUID() + '.tmp';
+    const fd = fs.openSync(temp, 'wx', 0o600);
+    try {
+      try {
+        fs.writeFileSync(fd, JSON.stringify(next, null, 2) + '\n');
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.renameSync(temp, file);
+    } catch (error) {
+      try { fs.unlinkSync(temp); } catch { /* best effort */ }
+      throw error;
+    }
+    current = next;
+    return { ...current };
   }
 
-  return { get: () => current, update };
+  return { get: () => ({ ...current }), update };
 }
 
 module.exports = { createSettings, APPEARANCES, DEFAULTS };

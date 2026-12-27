@@ -91,6 +91,9 @@ function App() {
             <Side lang={lang} state={state} tab={tab} setTab={setTab} />
             <main className="main">
               <div className="content">
+                {state.auditFailures > 0 && <div role="alert" className="notice warn">
+                  {lang === 'en' ? 'Access records failed to save. Check storage before continuing.' : '取用记录保存失败，请先检查存储空间。'} × {state.auditFailures}
+                </div>}
                 <div className="page-head">
                   <h1>{lang === 'en' ? current[3] : current[2]}</h1>
                   {tab === 'vault' && <span className="muted">{word('count', lang, state.count ?? 0)}</span>}

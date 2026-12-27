@@ -104,4 +104,4 @@ function pushHistory(entry, oldPassword, at) {
     .slice(0, HISTORY_LIMIT);
 }
 
-module.exports = { KINDS, PROVIDERS, AGENTS, HISTORY_LIMIT, ENV_NAME, DEFAULT_ENV, guessProvider, normalizeEntry, agentView, listView, pushHistory };
+module.exports = { LIMITS, KINDS, PROVIDERS, AGENTS, HISTORY_LIMIT, ENV_NAME, DEFAULT_ENV, guessProvider, normalizeEntry, agentView, listView, pushHistory };

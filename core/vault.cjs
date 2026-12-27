@@ -84,6 +84,21 @@ function createVault({ file, outer = null, now = () => new Date(), kdf = DEFAULT
   let data = null;
   let undo = null;
   const pendingLog = [];
+  let epoch = 0;
+  let revision = 0;
+  let serial = 0;
+  const versions = new WeakMap();
+
+  function stamp(id) {
+    const item = lookup(id);
+    if (!item) return null;
+    if (!versions.has(item)) versions.set(item, ++serial);
+    return versions.get(item);
+  }
+
+  function checkEpoch(expected) {
+    if (expected !== epoch) throw new VaultError('locked', 'The vault session has changed.');
+  }
 
   const iso = () => new Date(now()).toISOString();
   const unlocked = () => key !== null;
@@ -93,30 +108,66 @@ function createVault({ file, outer = null, now = () => new Date(), kdf = DEFAULT
     if (!unlocked()) throw new VaultError('locked', 'The vault is locked.');
   }
 
-  function encode(flag = outer ? SEALED : PLAIN) {
-    const body = seal(key, Buffer.from(JSON.stringify(data), 'utf8'), AAD_BODY);
-    const payload = Buffer.from(JSON.stringify({ format: FORMAT, version: VERSION, kdf: inner.kdf, key: inner.key, body }), 'utf8');
+  function encode(candidate, vaultKey, envelope, flag = outer ? SEALED : PLAIN) {
+    const body = seal(vaultKey, Buffer.from(JSON.stringify(candidate), 'utf8'), AAD_BODY);
+    const payload = Buffer.from(JSON.stringify({ format: FORMAT, version: VERSION, ...envelope, body }), 'utf8');
     return frame(flag, flag === SEALED ? outer.seal(payload) : payload);
   }
 
-  // Written next to the old file and renamed over it, so a crash never leaves half a vault. The file before the
-  // last save is kept as .prev (as strongly protected as the vault itself).
-  function save() {
-    needOpen();
-    data.updatedAt = iso();
-    const bytes = encode();
+  function persist(bytes) {
     fsImpl.mkdirSync(path.dirname(file), { recursive: true });
-    const temp = `${file}.${process.pid}.tmp`;
-    const handle = fsImpl.openSync(temp, 'w', 0o600);
+    const temp = file + '.' + crypto.randomUUID() + '.tmp';
+    const backup = temp + '.prev';
+    const fd = fsImpl.openSync(temp, 'wx', 0o600);
+    let copied = false;
     try {
-      fsImpl.writeSync(handle, bytes);
-      fsImpl.fsyncSync(handle);
-    } finally {
-      fsImpl.closeSync(handle);
+      try {
+        for (let pos = 0; pos < bytes.length;) {
+          const n = fsImpl.writeSync(fd, bytes, pos, bytes.length - pos, pos);
+          if (!Number.isInteger(n) || n <= 0) throw new Error('Short write');
+          pos += n;
+        }
+        fsImpl.fsyncSync(fd);
+      } finally {
+        fsImpl.closeSync(fd);
+      }
+      if (exists()) {
+        fsImpl.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
+        copied = true;
+        fsImpl.renameSync(backup, file + '.prev');
+      }
+      fsImpl.renameSync(temp, file);
+    } catch (error) {
+      for (const name of copied ? [temp, backup] : [temp]) {
+        try { fsImpl.unlinkSync(name); } catch { /* already moved or unavailable */ }
+      }
+      throw error;
     }
-    if (exists()) fsImpl.copyFileSync(file, `${file}.prev`);
-    fsImpl.renameSync(temp, file);
   }
+
+  // Single synchronous writer. The final rename is the commit point. Unchanged entries
+  // are shared internally, never mutated in place or handed to callers.
+  function commit(candidate, { vaultKey = key, envelope = inner, nextUndo = undo, load = false } = {}) {
+    if (candidate.entries.length > MAX_ENTRIES) throw new VaultError('full', 'The vault holds at most 20000 entries.');
+    const changed = candidate.entries !== data?.entries;
+    if (changed && new Set(candidate.entries.map(e => e.id)).size !== candidate.entries.length) {
+      throw new VaultError('damaged', 'Duplicate entry identifiers.');
+    }
+    if (pendingLog.length) candidate = { ...candidate, log: [...pendingLog, ...candidate.log].slice(0, LOG_LIMIT) };
+    if (!load || pendingLog.length) {
+      candidate = { ...candidate, updatedAt: iso() };
+      try { persist(encode(candidate, vaultKey, envelope)); }
+      catch { throw new VaultError('save-failed', 'Could not save the vault. No changes were committed.'); }
+    }
+    data = candidate;
+    key = vaultKey;
+    inner = envelope;
+    undo = nextUndo;
+    pendingLog.length = 0;
+    if (changed) revision++;
+  }
+
+  function save() { needOpen(); commit(data); }
 
   function readInner() {
     const { flag, payload } = unframe(fsImpl.readFileSync(file));
@@ -132,40 +183,45 @@ function createVault({ file, outer = null, now = () => new Date(), kdf = DEFAULT
     return parseInner(payload);
   }
 
-  function flushLog() {
-    if (!data) return;
-    data.log = [...pendingLog.splice(0), ...data.log].slice(0, LOG_LIMIT);
-  }
-
   async function create(master) {
     if (exists()) throw new VaultError('exists', 'A vault already exists.');
     checkMaster(master);
+    const expected = epoch;
     const params = newKdf(kdf);
-    const vaultKey = crypto.randomBytes(32);
     const kek = await deriveKey(master, params);
-    inner = { kdf: params, key: seal(kek, vaultKey, AAD_KEY) };
-    wipe(kek);
-    key = vaultKey;
-    data = { entries: [], log: [], createdAt: iso(), updatedAt: iso() };
-    flushLog();
-    save();
+    const vaultKey = crypto.randomBytes(32);
+    try {
+      checkEpoch(expected);
+      if (exists()) throw new VaultError('exists', 'A vault already exists.');
+      const envelope = { kdf: params, key: seal(kek, vaultKey, AAD_KEY) };
+      commit({ entries: [], log: [], createdAt: iso() }, { vaultKey, envelope });
+      epoch++;
+    } finally {
+      wipe(kek);
+      if (key !== vaultKey) wipe(vaultKey);
+    }
   }
 
-  async function unlock(master) {
+  async function unlock(master, active = () => true) {
     if (unlocked()) return;
     if (!exists()) throw new VaultError('missing', 'There is no vault yet.');
+    const expected = epoch;
     const read = readInner();
     const vaultKey = await unwrap(read, master);
-    const body = readBody(vaultKey, read);
-    inner = { kdf: read.kdf, key: read.key };
-    key = vaultKey;
-    data = {
-      entries: body.entries.slice(0, MAX_ENTRIES).map(entry => normalizeEntry(entry, { now })),
-      log: Array.isArray(body.log) ? body.log.slice(0, LOG_LIMIT) : [],
-      createdAt: body.createdAt || iso(),
-      updatedAt: body.updatedAt || iso(),
-    };
-    if (pendingLog.length) { flushLog(); save(); }
+    try {
+      checkEpoch(expected);
+      if (!active()) throw new VaultError('locked', 'The request expired.');
+      const body = readBody(vaultKey, read);
+      commit({
+        entries: body.entries.map(entry => normalizeEntry(entry, { now })),
+        log: Array.isArray(body.log) ? body.log.slice(0, LOG_LIMIT) : [],
+        createdAt: body.createdAt || iso(),
+        updatedAt: body.updatedAt || iso(),
+      }, { vaultKey, envelope: { kdf: read.kdf, key: read.key }, load: true });
+      epoch++;
+    } finally {
+      if (key !== vaultKey) wipe(vaultKey);
+    }
   }
 
   // Checks the master password without opening (or while already open): for exports and the settings that
@@ -173,8 +229,10 @@ function createVault({ file, outer = null, now = () => new Date(), kdf = DEFAULT
   async function verify(master) {
     if (!exists()) return false;
     try {
+      const expected = epoch;
+      const original = inner;
       wipe(await unwrap(readInner(), master));
-      return true;
+      return epoch === expected && inner === original;
     } catch (error) {
       if (error.code === 'wrong-password') return false;
       throw error;
@@ -182,6 +240,7 @@ function createVault({ file, outer = null, now = () => new Date(), kdf = DEFAULT
   }
 
   function lock() {
+    epoch++;
     wipe(key);
     key = null;
     inner = null;
@@ -192,18 +251,21 @@ function createVault({ file, outer = null, now = () => new Date(), kdf = DEFAULT
     undo = null;
   }
 
-  function find(id) {
+  function find(id) { return structuredClone(lookup(id)); }
+
+  function lookup(id) {
     needOpen();
     return data.entries.find(entry => entry.id === id) || null;
   }
 
-  function add(input) {
+  function add(input, proposedBy) {
     needOpen();
     if (data.entries.length >= MAX_ENTRIES) throw new VaultError('full', `The vault holds at most ${MAX_ENTRIES} entries.`);
     const entry = normalizeEntry({ ...input, createdAt: undefined, updatedAt: undefined, passwordChangedAt: undefined }, { now, keepId: false });
-    data.entries.unshift(entry);
-    save();
-    return entry;
+    const log = proposedBy ? [{ at: iso(), agent: proposedBy, action: 'propose', ref: entry.id,
+      title: entry.title, result: 'ok', detail: '' }, ...data.log].slice(0, LOG_LIMIT) : data.log;
+    commit({ ...data, entries: [entry, ...data.entries], log });
+    return structuredClone(entry);
   }
 
   function update(id, patch) {
@@ -216,91 +278,116 @@ function createVault({ file, outer = null, now = () => new Date(), kdf = DEFAULT
       next.passwordChangedAt = at;
       next.exposedAt = null;
     }
-    Object.assign(entry, next);
-    save();
-    return entry;
+    commit({ ...data, entries: data.entries.map(e => e.id === id ? next : e) });
+    return structuredClone(next);
   }
 
   function remove(id) {
     needOpen();
-    const before = data.entries.length;
-    data.entries = data.entries.filter(entry => entry.id !== id);
-    if (data.entries.length === before) throw new VaultError('not-found', 'That entry no longer exists.');
-    save();
+    const entries = data.entries.filter(entry => entry.id !== id);
+    if (entries.length === data.entries.length) throw new VaultError('not-found', 'That entry no longer exists.');
+    commit({ ...data, entries });
   }
 
-  // 导入: merges by the shared rules and keeps the list as it was before, for one-click undo until the next
-  // import or lock.
+  // Object identity acts as a version even for edits that set a field back to its old value.
+  function applyBatch(entries, removed = new Map()) {
+    const before = new Map(data.entries.map(item => [item.id, item]));
+    const groups = [];
+    for (const after of entries) {
+      const original = before.get(after.id);
+      if (original !== after) groups.push({ original, after, removed: removed.get(after.id) || [] });
+    }
+    if (!groups.length) return null;
+    const id = crypto.randomUUID();
+    const order = removed.size ? new Map(data.entries.map((item, i) => [item.id, i])) : null;
+    commit({ ...data, entries }, { nextUndo: { id, groups, order } });
+    return id;
+  }
+
   function importRows(rows, { source = '' } = {}) {
     needOpen();
     const { entries, summary } = planImport(data.entries, rows, { now, source });
-    if (entries.length > MAX_ENTRIES) throw new VaultError('full', `The vault holds at most ${MAX_ENTRIES} entries.`);
-    undo = { entries: structuredClone(data.entries), at: iso(), source };
-    data.entries = entries;
-    save();
-    return summary;
+    return { ...summary, batchId: applyBatch(entries) };
   }
 
-  function undoImport() {
+  function undoImport(batchId) {
     needOpen();
-    if (!undo) throw new VaultError('no-undo', 'There is no import to undo.');
-    data.entries = undo.entries;
-    undo = null;
-    save();
+    if (!undo || batchId !== undo.id) throw new VaultError('no-undo', 'There is no matching import to undo.');
+    const current = new Map(data.entries.map(item => [item.id, item]));
+    let conflicts = 0;
+    for (const { original, after, removed } of undo.groups) {
+      if (current.get(after.id) !== after || removed.some(item => current.has(item.id))) {
+        conflicts++;
+        continue;
+      }
+      if (original) current.set(after.id, { ...original });
+      else current.delete(after.id);
+      for (const item of removed) current.set(item.id, { ...item });
+    }
+    const entries = [...current.values()];
+    const order = undo.order;
+    if (order) entries.sort((a, b) => (order.get(a.id) ?? -1) - (order.get(b.id) ?? -1));
+    commit({ ...data, entries }, { nextUndo: null });
+    return { conflicts };
   }
 
   function removeDuplicates() {
     needOpen();
     const result = dedupe(data.entries, { now });
-    if (result.joined) {
-      undo = { entries: structuredClone(data.entries), at: iso(), source: 'dedupe' };
-      data.entries = result.entries;
-      save();
-    }
+    if (result.joined) applyBatch(result.entries, result.groups);
     return result.joined;
   }
 
+  function exposed(id) {
+    return data.entries.map(entry => entry.id === id ? { ...entry, exposedAt: iso() } : entry);
+  }
+
   function markExposed(id) {
-    const entry = find(id);
-    if (!entry) return;
-    entry.exposedAt = iso();
-    save();
+    if (lookup(id)) commit({ ...data, entries: exposed(id) });
   }
 
   // 取用日志: who asked for what and what happened, never the secret. Kept inside the encrypted body; records
   // made while locked wait in memory until the next unlock.
-  function log(record) {
-    const item = { at: iso(), agent: String(record.agent || ''), action: String(record.action || ''), ref: record.ref || null,
-      title: String(record.title || '').slice(0, 200), result: String(record.result || ''), detail: String(record.detail || '').slice(0, 300) };
-    if (!data) { pendingLog.unshift(item); pendingLog.splice(200); return; }
-    data.log.unshift(item);
-    data.log.splice(LOG_LIMIT);
-    save();
+  function logBatch(records, exposeId) {
+    const items = records.map(record => ({
+      at: iso(), agent: String(record.agent || ''), action: String(record.action || ''), ref: record.ref || null,
+      title: String(record.title || '').slice(0, 200), result: String(record.result || ''), detail: String(record.detail || '').slice(0, 300),
+    })).reverse();
+    if (exposeId && !lookup(exposeId)) throw new VaultError('not-found', 'Missing entry.');
+    if (!data) { pendingLog.unshift(...items); pendingLog.splice(200); return; }
+    commit({ ...data, entries: exposeId ? exposed(exposeId) : data.entries, log: items.concat(data.log).slice(0, LOG_LIMIT) });
   }
+
+  function log(record) { logBatch([record]); }
 
   async function changeMaster(current, next) {
     needOpen();
+    const expected = epoch;
+    const original = inner;
     checkMaster(next);
     if (!(await verify(current))) throw new VaultError('wrong-password', 'The master password is wrong.');
     const params = newKdf(kdf);
     const kek = await deriveKey(next, params);
-    inner = { kdf: params, key: seal(kek, key, AAD_KEY) };
-    wipe(kek);
-    save();
+    try {
+      checkEpoch(expected);
+      if (original !== inner) throw new VaultError('stale', 'Master password already changed.');
+      commit(data, { envelope: { kdf: params, key: seal(kek, key, AAD_KEY) } });
+    } finally { wipe(kek); }
   }
 
   // 加密备份: the same file without the DPAPI seal, so it opens on any PC with the master password.
   function backupBytes() {
     needOpen();
-    return encode(PLAIN);
+    return encode(data, key, inner, PLAIN);
   }
 
   return {
     exists, unlocked, create, unlock, verify, lock, save,
-    entries: () => { needOpen(); return data.entries; },
-    logs: () => { needOpen(); return data.log; },
+    entries: () => { needOpen(); return structuredClone(data.entries); },
+    logs: () => { needOpen(); return structuredClone(data.log); },
     find, add, update, remove, importRows, undoImport, canUndo: () => Boolean(undo), removeDuplicates, markExposed, log,
-    changeMaster, backupBytes,
+    changeMaster, backupBytes, logBatch, stamp,
+    epoch: () => epoch, entryRevision: () => revision, undoId: () => undo?.id ?? null,
     info: () => ({ exists: exists(), unlocked: unlocked(), sealed: Boolean(outer), count: data ? data.entries.length : null }),
   };
 }

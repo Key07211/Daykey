@@ -15,6 +15,8 @@ const { createService } = require('../core/service.cjs');
 const { createPipeServer, pipeAddress, writeBridgeConfig } = require('../core/pipe-server.cjs');
 const { createAgents, cmdQuote } = require('../core/agents.cjs');
 const { readFile, readCsv, toCsv, toEnv, MAX_BYTES } = require('../core/importers.cjs');
+const { stableRead } = require('./import-source.cjs');
+const { previewImport } = require('./import-preview.cjs');
 const { generatePassword } = require('../core/generate.cjs');
 const { randomToken } = require('../core/crypto.cjs');
 const { createSettings } = require('./settings.cjs');
@@ -84,6 +86,17 @@ let panelWindow = null;
 let tray = null;
 let quitting = false;
 let pendingImport = null;
+let importGeneration = 0;
+function resetImport() {
+  guided?.watcher.stop();
+  guided = null;
+  pendingImport = null;
+  return ++importGeneration;
+}
+function checkImport(generation) {
+  needOpen();
+  if (generation !== importGeneration) throw new Error('Choose the file again.');
+}
 let guided = null;
 let panelAnimation = null;
 
@@ -94,6 +107,7 @@ function bridgeSource() {
 
 function bridgeTarget() {
   if (!WIN) return bridgeSource();
+  if (SMOKE) return path.join(userData, 'bin', 'daykey-bridge.exe');
   return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Daykey', 'bin', 'daykey-bridge.exe');
 }
 
@@ -111,20 +125,25 @@ function state() {
     exists: vault.exists(),
     unlocked: vault.unlocked(),
     locksAt: session.endsAt(),
-    count: vault.unlocked() ? vault.entries().length : null,
+    count: vault.info().count,
+    auditFailures: service?.auditFailures() || 0,
+    undoId: vault.undoId(),
     canUndo: vault.unlocked() ? vault.canUndo() : false,
     sealed: Boolean(outerSeal()),
     settings: current,
     bridge: { path: bridge.path, error: bridge.error || null },
-    guided: guided ? { target: guided.target } : null,
+    importGeneration, importLimit: MAX_BYTES,
+    guided: guided ? { target: guided.target, candidates: [...guided.files.values()].map(({ id, name }) => ({ id, name })) } : null,
   };
 }
 
 function broadcast() {
   for (const window of [mainWindow, panelWindow]) {
-    if (window && !window.isDestroyed()) window.webContents.send('state:changed', state());
+    try {
+      if (window && !window.isDestroyed()) window.webContents.send('state:changed', state());
+    } catch { /* a closing renderer cannot roll back a commit */ }
   }
-  updateTray();
+  try { updateTray(); } catch { /* tray may already be closed */ }
 }
 
 function afterUnlock() {
@@ -135,12 +154,13 @@ function afterUnlock() {
 }
 
 function lockVault() {
+  pipeServer?.cancelAll();
   vault.lock();
   session.stop();
   service.clearGrants();
   ask.locked();
   secretClipboard.clearNow();
-  pendingImport = null;
+  resetImport();
   broadcast();
 }
 
@@ -226,7 +246,9 @@ function slidePanel(open, { focus }) {
 
 function showPanel(head) {
   const window = createPanelWindow();
-  const send = () => window.webContents.send('panel:update', head);
+  const send = () => {
+    if (!window.isDestroyed() && ask.current()?.id === head.id) window.webContents.send('panel:update', ask.current());
+  };
   if (window.webContents.isLoading()) window.webContents.once('did-finish-load', send);
   else send();
   slidePanel(true, { focus: head.type !== 'confirm' });
@@ -243,7 +265,7 @@ function hidePanel() {
 function askUnlock(reason) {
   if (!vault.exists()) { createMainWindow(); return; }
   if (vault.unlocked()) return;
-  ask.unlock({ agent: null, agentName: null, reason }).then(opened => { if (opened) broadcast(); });
+  ask.unlock({ agent: null, agentName: null, reason }).then(opened => { if (opened) broadcast(); }).catch(() => createMainWindow());
 }
 
 function updateTray() {
@@ -311,21 +333,24 @@ function pick(input) {
   return Object.fromEntries(EDITABLE.filter(key => Object.hasOwn(input || {}, key)).map(key => [key, input[key]]));
 }
 
-function importRows(rows, source) {
-  needOpen();
-  const summary = vault.importRows(rows, { source });
-  broadcast();
-  return summary;
+function preview(name, result, source) {
+  const id = randomToken();
+  const view = previewImport(vault.entries(), result);
+  pendingImport = { id, rows: view.rows, source: source || result.format.id, revision: vault.entryRevision(), view: {
+    id, name: path.basename(name), format: result.format, source, summary: view.summary,
+  } };
+  return { kind: 'preview', ...pendingImport.view };
 }
 
-function readImport(name, text) {
+function readImport(name, text, source) {
   const result = readFile(name, text);
+  if (source && result.format?.id !== 'chromium') throw new Error('Unexpected export columns. Choose the file manually.');
   if (result.needsMapping) {
-    pendingImport = { name, text };
-    return { kind: 'mapping', name: path.basename(name), headers: result.headers };
+    const id = randomToken();
+    pendingImport = { name, text, id };
+    return { kind: 'mapping', id, name: path.basename(name), headers: result.headers.map(() => '') };
   }
-  pendingImport = null;
-  return { kind: 'summary', format: result.format, summary: importRows(result.rows, result.format.id) };
+  return preview(name, result, source);
 }
 
 async function chooseFile(filters) {
@@ -380,9 +405,11 @@ function exec(file, args) {
 
 function startGuided(target) {
   needOpen();
-  if (guided) guided.watcher.stop();
-  const downloads = app.getPath('downloads');
-  if (target === 'google') {
+  const generation = resetImport();
+  const downloads = SMOKE ? path.join(userData, 'exports') : app.getPath('downloads');
+  if (SMOKE) {
+    fs.mkdirSync(downloads, { recursive: true });
+  } else if (target === 'google') {
     // A web address: the default browser goes straight to Google Password Manager's settings, where Export is.
     shell.openExternal('https://passwords.google.com/options?ep=1');
   } else {
@@ -396,38 +423,27 @@ function startGuided(target) {
     openBrowserPage({ browser, binary: bridge.path, dir: path.join(userData, 'open'), zh: settings.get().language !== 'en' })
       .catch(error => ({ status: 'manual', url: browser.url, reason: error.message }))
       .then(result => {
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('import:guided-page', { target, status: result.status, url: result.url, how: browser.how });
+        if (generation === importGeneration && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('import:guided-page', { target, status: result.status, url: result.url, how: browser.how });
       });
   }
+  const files = new Map();
   const watcher = watchDownloads({
     dir: downloads,
-    onFile(file) {
-      guided = null;
-      let summary = null;
-      let error = null;
-      try {
-        const text = fs.readFileSync(file, 'utf8');
-        const result = readCsv(text);
-        if (result.needsMapping) throw new Error('The exported file has unexpected columns.');
-        summary = importRows(result.rows, target);
-      } catch (caught) {
-        error = caught.message;
-      }
-      let deleted = false;
-      if (settings.get().deleteGuidedExport && !error) {
-        try { fs.unlinkSync(file); deleted = true; } catch { /* in use */ }
-      }
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('import:guided-done', { target, summary, error, file, deleted });
-        mainWindow.show();
-      }
+    onFile(file, identity) {
+      if (generation !== importGeneration) return;
+      files.set(file, { file, identity, name: path.basename(file), id: randomToken() });
       broadcast();
     },
-    onTimeout() { guided = null; broadcast(); },
+    onRemove(file) {
+      if (generation === importGeneration && files.delete(file)) broadcast();
+    },
+    onTimeout() {
+      if (generation === importGeneration) { resetImport(); broadcast(); }
+    },
   });
-  guided = { target, watcher };
+  guided = { target, watcher, files };
   broadcast();
-  return { watching: downloads };
+  return true;
 }
 
 function registerIpc() {
@@ -480,41 +496,69 @@ function registerIpc() {
 
   handle('import:file', 'main', async () => {
     needOpen();
+    const generation = resetImport();
+    broadcast();
     const file = await chooseFile([
       { name: 'Passwords', extensions: ['csv', 'json', 'env', 'txt', 'dkv'] },
       { name: 'All files', extensions: ['*'] },
     ]);
     if (!file) return null;
-    if (fs.statSync(file).size > MAX_BYTES) throw new Error('The file is larger than 20 MB.');
+    checkImport(generation);
+    const buffer = await stableRead(file, null, () => checkImport(generation));
+    checkImport(generation);
     if (file.toLowerCase().endsWith('.dkv')) {
-      pendingImport = { name: file, buffer: fs.readFileSync(file) };
-      return { kind: 'backup', name: path.basename(file) };
+      const id = randomToken();
+      pendingImport = { name: file, buffer, id };
+      return { kind: 'backup', id, name: path.basename(file) };
     }
-    return readImport(file, fs.readFileSync(file, 'utf8'));
+    return readImport(file, new TextDecoder('utf8', { fatal: true }).decode(buffer));
   });
-  handle('import:text', 'main', ({ name, text }) => {
+  handle('import:select', 'main', async ({ id }) => {
     needOpen();
-    if (String(text).length > MAX_BYTES) throw new Error('The file is larger than 20 MB.');
+    const item = guided && [...guided.files.values()].find(entry => entry.id === id);
+    if (!item) throw new Error('Choose the file again.');
+    const generation = importGeneration;
+    const buffer = await stableRead(item.file, item.identity, () => checkImport(generation));
+    checkImport(generation);
+    const source = guided.target;
+    resetImport();
+    broadcast();
+    return readImport(item.name, new TextDecoder('utf8', { fatal: true }).decode(buffer), source);
+  });
+  handle('import:text', 'main', ({ name, text, generation }) => {
+    if (generation !== undefined) checkImport(generation);
+    needOpen();
+    resetImport();
+    broadcast();
     return readImport(String(name || 'pasted.txt'), String(text || ''));
   });
-  handle('import:mapping', 'main', ({ mapping }) => {
+  handle('import:mapping', 'main', ({ id, mapping }) => {
     needOpen();
-    if (!pendingImport?.text) throw new Error('Choose the file again.');
-    const { rows } = readCsv(pendingImport.text, { mapping });
-    pendingImport = null;
-    return { kind: 'summary', format: { id: 'generic', label: 'CSV' }, summary: importRows(rows, 'csv') };
+    if (!pendingImport?.text || pendingImport.id !== id) throw new Error('Choose the file again.');
+    return preview(pendingImport.name, readCsv(pendingImport.text, { mapping }));
   });
-  handle('import:backup', 'main', async ({ master }) => {
+  handle('import:backup', 'main', async ({ id, master }) => {
     needOpen();
-    if (!pendingImport?.buffer) throw new Error('Choose the backup again.');
-    const entries = await readBackup(pendingImport.buffer, String(master || ''), { outer: outerSeal() });
-    pendingImport = null;
-    const rows = entries.map(entry => ({ ...entry, id: undefined }));
-    return { kind: 'summary', format: { id: 'daykey', label: 'Daykey' }, summary: importRows(rows, 'daykey') };
+    const pending = pendingImport;
+    if (!pending?.buffer || pending.id !== id) throw new Error('Choose the backup again.');
+    const rows = await readBackup(pending.buffer, String(master || ''), { outer: outerSeal() });
+    if (pending !== pendingImport) throw new Error('Choose the backup again.');
+    return preview(pending.name, { rows, format: { id: 'daykey', label: 'Daykey' } });
   });
-  handle('import:undo', 'main', () => { needOpen(); vault.undoImport(); broadcast(); return true; });
+  handle('import:commit', 'main', ({ id }) => {
+    needOpen();
+    const item = pendingImport;
+    if (!item?.rows || item.id !== id || item.revision !== vault.entryRevision()) throw new Error('Preview expired. Choose the file again.');
+    const { summary } = item.view;
+    if (summary.total === summary.skipped) throw new Error('No valid rows.');
+    const { batchId } = vault.importRows(item.rows, { source: item.source });
+    resetImport();
+    broadcast();
+    return { kind: 'summary', ...item.view, batchId };
+  });
+  handle('import:undo', 'main', ({ batchId }) => { needOpen(); const result = vault.undoImport(batchId); broadcast(); return result; });
   handle('import:guided', 'main', ({ target }) => startGuided(['chrome', 'edge', 'google'].includes(target) ? target : 'chrome'));
-  handle('import:guided-cancel', 'main', () => { guided?.watcher.stop(); guided = null; broadcast(); return true; });
+  handle('import:guided-cancel', 'main', () => { resetImport(); broadcast(); return true; });
 
   handle('export:csv', 'main', async ({ master }) => {
     needOpen();
@@ -533,7 +577,7 @@ function registerIpc() {
   });
 
   handle('log:list', 'main', () => { needOpen(); return vault.logs().slice(0, 500); });
-  handle('agents:status', 'main', () => agents.status());
+  handle('agents:status', 'main', () => SMOKE ? [] : agents.status());
   handle('agents:connect', 'main', async ({ id, mode }) => {
     if (!bridge.path) throw new Error(bridge.error || 'The bridge is not installed.');
     return agents.connect(id, mode === 'mcp' ? 'mcp' : 'skill');
@@ -543,6 +587,10 @@ function registerIpc() {
   handle('settings:set', 'any', ({ patch }) => {
     const before = settings.get();
     const next = settings.update(patch || {});
+    if (next.agentsPaused && !before.agentsPaused) {
+      pipeServer?.cancelAll();
+      service.clearGrants();
+    }
     if (next.lockHours !== before.lockHours) session.setHours(next.lockHours);
     if (next.autostart !== before.autostart) setAutostart();
     if (next.appearance !== before.appearance) applyAppearance();
@@ -551,12 +599,14 @@ function registerIpc() {
   });
 
   handle('panel:state', 'panel', () => ({ request: ask.current(), state: state() }));
-  handle('panel:unlock', 'panel', async ({ master }) => {
-    await vault.unlock(String(master || ''));
+  handle('panel:unlock', 'panel', async ({ master, id }) => {
+    const active = () => ask.current()?.type === 'unlock' && ask.current()?.id === Number(id);
+    if (!active()) return false;
+    await vault.unlock(String(master || ''), active);
     afterUnlock();
     return true;
   });
-  handle('panel:answer', 'panel', ({ id, answer }) => ask.answer(Number(id), ['once', 'grant', 'deny'].includes(answer) ? answer : 'deny'));
+  handle('panel:answer', 'panel', ({ id, answer }) => ask.current()?.type === 'confirm' && ask.answer(Number(id), ['once', 'grant', 'deny'].includes(answer) ? answer : 'deny'));
   handle('panel:dismiss', 'panel', ({ id }) => {
     const current = ask.current();
     if (!current || current.id !== Number(id)) return false;
@@ -566,9 +616,11 @@ function registerIpc() {
     needOpen();
     const current = ask.current();
     if (!current || current.id !== Number(id) || current.type !== 'propose') return false;
-    const added = vault.add({ ...pick(entry), source: current.agent });
+    if (settings.get().agentsPaused || session.check()) return false;
+    const added = vault.add({ ...pick(entry), source: current.agent }, current.agent);
+    const answered = ask.answer(current.id, { ...added, audited: true });
     broadcast();
-    return ask.answer(current.id, added);
+    return answered;
   });
   handle('panel:generate', 'panel', options => generatePassword(options));
 }
@@ -583,7 +635,7 @@ function setAutostart() {
 async function startPipe() {
   const token = randomToken();
   const address = pipeAddress({ dir: userData });
-  pipeServer = createPipeServer({ address, token, handle: request => service.handle(request) });
+  pipeServer = createPipeServer({ address, token, handle: service.handle });
   await pipeServer.listen();
   writeBridgeConfig(path.join(userData, 'bridge.json'), { pipe: address, token, appPath: appPath(), version: VERSION });
 }
@@ -593,14 +645,15 @@ async function boot() {
   session = createSession({ hours: settings.get().lockHours, onExpire: lockVault });
   ask = createAskQueue({ isUnlocked: () => vault.unlocked(), onShow: showPanel, onHide: hidePanel });
   bridge = installBridge({ source: bridgeSource(), target: bridgeTarget() });
-  typer = createTyper({ binary: () => bridge.path, excludePids: () => [process.pid] });
-  secretClipboard = createClipboard({ clipboard, binary: () => bridge.path });
-  service = createService({ vault, session, ask, typer, clipboard: secretClipboard, settings: () => settings.get(), version: VERSION });
+  typer = SMOKE ? { type() { throw new Error('No typing during smoke tests.'); } } : createTyper({ binary: () => bridge.path, excludePids: () => [process.pid] });
+  secretClipboard = SMOKE ? { clearNow() {}, copy() { throw new Error('No clipboard during smoke tests.'); } }
+    : createClipboard({ clipboard, binary: () => bridge.path });
+  service = createService({ vault, session, ask, typer, clipboard: secretClipboard, onAuditFailure: broadcast, settings: () => settings.get(), version: VERSION });
   agents = createAgents({
-    home: os.homedir(), appData: app.getPath('appData'), localAppData: process.env.LOCALAPPDATA, bridgePath: bridge.path || bridgeTarget(), exec, which,
+    home: SMOKE ? userData : os.homedir(), appData: SMOKE ? userData : app.getPath('appData'), localAppData: SMOKE ? userData : process.env.LOCALAPPDATA, bridgePath: bridge.path || bridgeTarget(), exec, which,
   });
   // Skills written by an earlier version name the bridge and its commands: keep them current.
-  if (bridge.path) { try { agents.refreshSkills(); } catch { /* shown as "changed" on the agents page */ } }
+  if (!SMOKE && bridge.path) { try { agents.refreshSkills(); } catch { /* shown as "changed" on the agents page */ } }
   registerIpc();
   await startPipe();
 
@@ -614,12 +667,19 @@ app.on('second-instance', (_event, args) => {
   else createMainWindow();
 });
 
-app.on('before-quit', () => {
-  quitting = true;
+let draining = false;
+let drained = false;
+app.on('before-quit', event => {
+  if (drained) return;
+  event.preventDefault();
+  if (draining) return;
+  draining = quitting = true;
+  resetImport();
   ask?.cancelAll();
   secretClipboard?.clearNow();
-  pipeServer?.close();
-  try { vault?.lock(); } catch { /* quitting */ }
+  const closed = pipeServer?.close();
+  vault?.lock();
+  Promise.resolve(closed).finally(() => { drained = true; app.quit(); });
 });
 
 app.on('window-all-closed', () => {

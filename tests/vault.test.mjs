@@ -104,10 +104,10 @@ test('import merges, can be undone, and dedupe joins what is already there', asy
   assert.equal(summary.skipped, 1);
   assert.equal(vault.entries().length, 2);
   assert.ok(vault.canUndo());
-  vault.undoImport();
+  vault.undoImport(summary.batchId);
   assert.equal(vault.entries().length, 1);
   assert.equal(vault.entries()[0].password, 'old-password-1');
-  assert.throws(() => vault.undoImport(), error => error.code === 'no-undo');
+  assert.throws(() => vault.undoImport(summary.batchId), error => error.code === 'no-undo');
   vault.add({ title: 'GitHub copy', url: 'github.com', username: 'ME', password: 'old-password-1' });
   assert.equal(vault.removeDuplicates(), 1);
   assert.equal(vault.entries().length, 1);

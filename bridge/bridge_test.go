@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"net"
 	"os"
@@ -83,7 +84,7 @@ type fakeApp struct {
 	calls []string
 }
 
-func (f *fakeApp) call(op string, args any) (json.RawMessage, error) {
+func (f *fakeApp) callContext(ctx context.Context, op string, args any) (json.RawMessage, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, op)
 	f.mu.Unlock()
@@ -98,15 +99,17 @@ func (f *fakeApp) call(op string, args any) (json.RawMessage, error) {
 	return json.RawMessage(`{}`), nil
 }
 
-func runSession(t *testing.T, app caller, lines ...string) []map[string]any {
+func runSession(t *testing.T, app contextCaller, lines ...string) []map[string]any {
 	t.Helper()
 	var out bytes.Buffer
-	s := &server{out: &out, app: app, runner: func(command string, secrets map[string]string, cwd string, timeout time.Duration) runResult {
+	s := &server{out: &out, app: app, runner: func(ctx context.Context, command string, secrets map[string]string, cwd string, timeout time.Duration) runResult {
 		return runResult{ExitCode: 0, Stdout: maskString("ran with "+secrets["OPENAI_API_KEY"], secrets)}
 	}}
-	if err := s.serve(strings.NewReader(strings.Join(lines, "\n") + "\n")); err != nil {
-		t.Fatal(err)
+	// Keep stdin open until the calls under test have completed. EOF cancels active MCP calls.
+	for _, line := range lines {
+		s.handleLine([]byte(line))
 	}
+	s.wg.Wait()
 	var replies []map[string]any
 	scanner := bufio.NewScanner(&out)
 	for scanner.Scan() {

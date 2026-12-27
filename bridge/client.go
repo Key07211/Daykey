@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,7 +76,7 @@ func (c *client) readConfig() (*bridgeConfig, error) {
 var errNotRunning = &AppError{Code: "not-running", Message: "Daykey is not running. Ask the user to open Daykey."}
 
 // connect finds the running app, starting it (hidden, so only its unlock panel shows) when it is not running.
-func (c *client) connect() (io.ReadWriteCloser, *bridgeConfig, error) {
+func (c *client) connect(ctx context.Context) (io.ReadWriteCloser, *bridgeConfig, error) {
 	cfg, err := c.readConfig()
 	if err == nil {
 		if conn, derr := dial(cfg.Pipe, 3*time.Second); derr == nil {
@@ -92,12 +93,19 @@ func (c *client) connect() (io.ReadWriteCloser, *bridgeConfig, error) {
 	if _, serr := os.Stat(appPath); serr != nil {
 		return nil, nil, errNotRunning
 	}
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
 	if lerr := launch(exec.Command(appPath, "--hidden")); lerr != nil {
 		return nil, nil, errNotRunning
 	}
 	deadline := time.Now().Add(c.launchWait)
 	for time.Now().Before(deadline) {
-		time.Sleep(400 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-time.After(400 * time.Millisecond):
+		}
 		fresh, rerr := c.readConfig()
 		if rerr != nil || (cfg != nil && fresh.Token == cfg.Token) {
 			continue
@@ -117,12 +125,33 @@ type response struct {
 
 // call sends one request and waits for its answer. The app may be waiting for the user, so the wait is long.
 func (c *client) call(op string, args any) (json.RawMessage, error) {
-	conn, cfg, err := c.connect()
+	return c.callContext(context.Background(), op, args)
+}
+
+func (c *client) callContext(parent context.Context, op string, args any) (json.RawMessage, error) {
+	budget := c.timeout
+	if op == "propose" && budget == 6*time.Minute {
+		budget = 14 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(parent, budget)
+	defer cancel()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	conn, cfg, err := c.connect(ctx)
 	if err != nil {
 		return nil, err
 	}
+	return c.exchange(ctx, conn, cfg.Token, op, args)
+}
+
+func (c *client) exchange(ctx context.Context, conn io.ReadWriteCloser, token, op string, args any) (json.RawMessage, error) {
 	defer conn.Close()
-	line, err := json.Marshal(map[string]any{"token": cfg.Token, "agent": c.agent, "op": op, "args": args, "bridge": version})
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	deadline, _ := ctx.Deadline()
+	line, err := json.Marshal(map[string]any{"deadlineMs": deadline.UnixMilli(), "token": token, "agent": c.agent, "op": op, "args": args, "bridge": version})
 	if err != nil {
 		return nil, err
 	}
@@ -145,8 +174,10 @@ func (c *client) call(op string, args any) (json.RawMessage, error) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(c.timeout):
-		conn.Close()
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, ctx.Err()
+		}
 		return nil, &AppError{Code: "timeout", Message: "Daykey did not answer in time."}
 	}
 	if readErr != nil {

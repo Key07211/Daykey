@@ -4,7 +4,7 @@ const { guessProvider, DEFAULT_ENV } = require('./entries.cjs');
 const MAX_BYTES = 20 * 1024 * 1024;
 
 // RFC 4180: quoted fields may hold commas, quotes ("") and line breaks. A byte-order mark is dropped.
-function parseCsv(input) {
+function parseCsv(input, keepEmpty = false) {
   const source = String(input).replace(/^﻿/, '');
   const rows = [];
   let row = [];
@@ -30,8 +30,9 @@ function parseCsv(input) {
     }
     field += ch; i++;
   }
+  if (quoted) throw new Error('Incomplete quoted CSV field.');
   if (field !== '' || row.length) { row.push(field); rows.push(row); }
-  return rows.filter(cells => cells.some(cell => cell.trim() !== ''));
+  return keepEmpty ? rows : rows.filter(cells => cells.some(cell => cell.trim() !== ''));
 }
 
 const norm = header => header.trim().toLowerCase().replace(/[\s_-]+/g, '');
@@ -100,12 +101,12 @@ function changedAt(value) {
   return Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null;
 }
 
-function rowsFromTable(table, mapping, formatId) {
+function rowsFromTable(table, mapping, formatId, skippedRows) {
   const cell = (cells, field) => (mapping[field] === undefined ? '' : cells[mapping[field]] ?? '');
   const out = [];
   table.forEach((cells, index) => {
     // Bitwarden puts cards, notes and identities in the same file; only logins carry passwords.
-    if (formatId === 'bitwarden' && cell(cells, 'type') && cell(cells, 'type') !== 'login') return;
+    if (formatId === 'bitwarden' && cell(cells, 'type') && cell(cells, 'type') !== 'login') { skippedRows.push({ line: index + 2, reason: 'unsupported' }); return; }
     const folder = cell(cells, 'folder').trim();
     const tags = cell(cells, 'tags').split(/[;,]/).map(tag => tag.trim()).filter(Boolean);
     if (folder) tags.push(folder);
@@ -132,16 +133,20 @@ function rowsFromTable(table, mapping, formatId) {
  */
 function readCsv(text, { mapping } = {}) {
   if (Buffer.byteLength(String(text)) > MAX_BYTES) throw new Error('The file is larger than 20 MB.');
-  const table = parseCsv(text);
-  if (!table.length) throw new Error('The file is empty.');
+  const skippedRows = [];
+  const table = parseCsv(text.trimStart(), true);
+  if (!String(text).trim() || !table.length) throw new Error('The file is empty.');
   const [headers, ...body] = table;
+  if (!body.length) throw new Error('CSV has a header but no data rows.');
   if (mapping) {
+    if (Object.values(mapping).some(n => !Number.isInteger(n) || n < 0 || n >= headers.length)) throw new Error('Invalid column.');
+    if (mapping.url === undefined && mapping.title === undefined && mapping.password !== undefined) throw new Error('Choose a website or name column.');
     if (mapping.password === undefined) throw new Error('Choose the password column.');
-    return { format: { id: 'generic', label: 'CSV' }, rows: rowsFromTable(body, mapping, 'generic') };
+    return { format: { id: 'generic', label: 'CSV' }, rows: rowsFromTable(body, mapping, 'generic', skippedRows), skippedRows };
   }
   const found = detect(headers);
   if (!found) return { needsMapping: true, headers: headers.map(header => header.trim()).slice(0, 50) };
-  return { format: { id: found.id, label: found.label }, rows: rowsFromTable(body, found.mapping, found.id) };
+  return { format: { id: found.id, label: found.label }, rows: rowsFromTable(body, found.mapping, found.id, skippedRows), skippedRows };
 }
 
 // Bitwarden's unencrypted JSON export.
@@ -149,21 +154,28 @@ function readBitwardenJson(text) {
   let data;
   try { data = JSON.parse(String(text).replace(/^﻿/, '')); } catch { throw new Error('The file is not valid JSON.'); }
   if (data?.encrypted) throw new Error('This Bitwarden export is encrypted. Export it again as unencrypted JSON or CSV.');
-  if (!Array.isArray(data?.items)) throw new Error('The file is not a Bitwarden export.');
+  if (!Array.isArray(data?.items) || (data.folders != null && !Array.isArray(data.folders))) throw new Error('The file is not a Bitwarden export.');
   const folders = new Map((data.folders || []).map(folder => [folder.id, folder.name]));
-  const rows = data.items.filter(item => item?.type === 1 && item.login).map((item, index) => ({
-    line: index + 1,
-    kind: 'login',
-    title: item.name,
-    url: item.login.uris?.[0]?.uri || '',
-    username: item.login.username || '',
-    password: item.login.password || '',
-    notes: item.notes || '',
-    tags: folders.get(item.folderId) ? [folders.get(item.folderId)] : [],
-    passwordChangedAt: changedAt(item.login.passwordRevisionDate || item.revisionDate),
-    createdAt: changedAt(item.creationDate),
-  }));
-  return { format: { id: 'bitwarden-json', label: 'Bitwarden' }, rows };
+  const skippedRows = [];
+  const rows = data.items.map((item, index) => {
+    if (item?.type !== 1 || !item.login) {
+      skippedRows.push({ line: index + 1, reason: 'unsupported' });
+      return null;
+    }
+    return {
+      line: index + 1,
+      kind: 'login',
+      title: item.name,
+      url: item.login.uris?.[0]?.uri || '',
+      username: item.login.username || '',
+      password: item.login.password || '',
+      notes: item.notes || '',
+      tags: folders.get(item.folderId) ? [folders.get(item.folderId)] : [],
+      passwordChangedAt: changedAt(item.login.passwordRevisionDate || item.revisionDate),
+      createdAt: changedAt(item.creationDate),
+    };
+  }).filter(Boolean);
+  return { skippedRows, format: { id: 'bitwarden-json', label: 'Bitwarden' }, rows };
 }
 
 /**
@@ -171,25 +183,28 @@ function readBitwardenJson(text) {
  * skipped; single and double quotes are removed; values without a name are ignored.
  */
 function readEnv(text) {
+  const skippedRows = [];
   const rows = [];
   String(text).replace(/^﻿/, '').split(/\r?\n/).forEach((raw, index) => {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
     const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
-    if (!match) return;
+    if (!match) { skippedRows.push({ line: index + 1, reason: 'unsupported' }); return; }
     let value = match[2].trim();
     if (/^"(.*)"$/s.test(value)) value = value.slice(1, -1).replace(/\\n/g, '\n').replace(/\\"/g, '"');
     else if (/^'(.*)'$/s.test(value)) value = value.slice(1, -1);
     else value = value.replace(/\s+#.*$/, '');
-    if (!value) return;
+    if (!value) { skippedRows.push({ line: index + 1, reason: 'no-password' }); return; }
     const provider = guessProvider(match[1], value);
     rows.push({ line: index + 1, kind: 'apikey', title: match[1], envName: match[1], provider, password: value });
   });
-  return { format: { id: 'env', label: '.env' }, rows };
+  return { skippedRows, format: { id: 'env', label: '.env' }, rows };
 }
 
 // Picks a reader from the file's name and first characters.
 function readFile(name, text, options = {}) {
+  if (Buffer.byteLength(text) > MAX_BYTES) throw new Error('The file is larger than 20 MB.');
+  if (!text.trim()) throw new Error('The file is empty.');
   const lower = String(name).toLowerCase();
   const head = String(text).replace(/^﻿/, '').trimStart();
   if (lower.endsWith('.json') || head.startsWith('{')) return readBitwardenJson(text);

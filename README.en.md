@@ -24,7 +24,7 @@ The [Releases](https://github.com/Key07211/Daykey/releases/latest) page also has
 - **Encryption**: Argon2id (64 MB, 3 passes) turns the master password into the key that unwraps a random vault key; the whole vault (entries and access log) is encrypted with AES-256-GCM. On Windows the file is sealed again with DPAPI, so a copy is useless on another PC or Windows account even to someone who knows the master password. Encrypted backups (.dkv) leave that seal off so they can be imported on a new PC with the master password.
 - **Locking**: the master password is needed after every restart. Once unlocked, Daykey stays open for 12 hours (or 1, 4, 8, 24), counted in wall-clock time, sleep included. When an unlock is needed, a panel slides in from the right edge of the screen.
 - **Only you know the master password**: Daykey does not store it, and it cannot be recovered. Save encrypted backups.
-- **No reading of browser password stores**: the one-click import opens the browser on its own password settings page and you click Export; Daykey reads only the file you export and deletes it afterwards.
+- **No reading of browser password stores**: the one-click import opens the browser on its own password settings page and you click Export; choose the exported file and confirm its summary. Daykey keeps the original. Secure it and remove the plaintext CSV yourself.
 
 ## How agents use secrets
 
@@ -88,7 +88,7 @@ Duplicates:
 - Same password: notes and tags are joined; a missing site or user name is filled in.
 - Different password: the imported one is used and the old one goes into history (last 5). If the file says when its password was set and that is older than the current one, it only goes into history.
 - Rows without a site and name, or without a password, are skipped and listed.
-- Each import can be undone in one click. "Merge duplicates" applies the same rules to what is already in the vault.
+- Until the vault locks, undo the last import or merge. Entries or groups edited afterwards are skipped. "Merge duplicates" applies the same rules to what is already in the vault.
 
 Export: encrypted backup (.dkv); CSV (logins, Chrome columns) and .env (API keys) are plain text and ask for the master password first.
 

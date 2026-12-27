@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,11 +108,13 @@ type caller interface {
 }
 
 type server struct {
-	out    io.Writer
-	mu     sync.Mutex
-	app    caller
-	runner func(command string, secrets map[string]string, cwd string, timeout time.Duration) runResult
-	wg     sync.WaitGroup
+	out       io.Writer
+	mu        sync.Mutex
+	app       contextCaller
+	runner    func(ctx context.Context, command string, secrets map[string]string, cwd string, timeout time.Duration) runResult
+	wg        sync.WaitGroup
+	pendingMu sync.Mutex
+	pending   map[string]context.CancelFunc
 }
 
 func (s *server) send(msg map[string]any) {
@@ -134,10 +137,10 @@ func (s *server) fail(id json.RawMessage, code int, message string) {
 }
 
 func serveMCP(in io.Reader, out io.Writer, c *client) error {
-	s := &server{out: out, app: c, runner: func(command string, secrets map[string]string, cwd string, timeout time.Duration) runResult {
+	s := &server{out: out, app: c, runner: func(ctx context.Context, command string, secrets map[string]string, cwd string, timeout time.Duration) runResult {
 		cmd := shellCommand(command)
 		cmd.Dir = cwd
-		return runMasked(cmd, secrets, timeout)
+		return runMaskedContext(ctx, cmd, secrets, timeout)
 	}}
 	return s.serve(in)
 }
@@ -150,11 +153,22 @@ func (s *server) serve(in io.Reader) error {
 			s.handleLine([]byte(trimmed))
 		}
 		if err != nil {
+			s.cancelCalls("")
 			s.wg.Wait()
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
 			return err
+		}
+	}
+}
+
+func (s *server) cancelCalls(id string) {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	for key, cancel := range s.pending {
+		if id == "" || key == id {
+			cancel()
 		}
 	}
 }
@@ -174,6 +188,15 @@ func (s *server) handleLine(line []byte) {
 	var msg rpcMessage
 	if json.Unmarshal(line, &msg) != nil {
 		s.fail(json.RawMessage("null"), -32700, "Parse error")
+		return
+	}
+	if msg.Method == "notifications/cancelled" {
+		var p struct {
+			ID json.RawMessage `json:"requestId"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil && len(p.ID) > 0 {
+			s.cancelCalls(string(p.ID))
+		}
 		return
 	}
 	if msg.Method == "" || len(msg.ID) == 0 {
@@ -203,10 +226,30 @@ func (s *server) handleLine(line []byte) {
 		s.reply(msg.ID, map[string]any{"tools": tools()})
 	case "tools/call":
 		// Calls run side by side: one may wait minutes for the user while another only lists entries.
+		id := string(msg.ID)
+		s.pendingMu.Lock()
+		if s.pending == nil {
+			s.pending = make(map[string]context.CancelFunc)
+		}
+		if s.pending[id] != nil || len(s.pending) >= 64 {
+			s.pendingMu.Unlock()
+			s.fail(msg.ID, -32000, "Duplicate request or bridge busy")
+			return
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		s.pending[id] = cancel
+		s.pendingMu.Unlock()
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			s.reply(msg.ID, s.callTool(msg.Params))
+			defer cancel()
+			result := s.callTool(ctx, msg.Params)
+			s.pendingMu.Lock()
+			delete(s.pending, id)
+			s.pendingMu.Unlock()
+			if ctx.Err() == nil {
+				s.reply(msg.ID, result)
+			}
 		}()
 	case "resources/list":
 		s.reply(msg.ID, map[string]any{"resources": []any{}})
@@ -238,7 +281,11 @@ func errorResult(err error) map[string]any {
 	return toolResult(map[string]any{"error": "bridge", "message": err.Error()}, true)
 }
 
-func (s *server) callTool(params json.RawMessage) map[string]any {
+type contextCaller interface {
+	callContext(context.Context, string, any) (json.RawMessage, error)
+}
+
+func (s *server) callTool(ctx context.Context, params json.RawMessage) map[string]any {
 	var p struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
@@ -251,7 +298,7 @@ func (s *server) callTool(params json.RawMessage) map[string]any {
 	}
 	ops := map[string]string{"daykey_status": "status", "daykey_list": "list", "daykey_fill": "fill", "daykey_copy": "copy", "daykey_read": "read", "daykey_propose": "propose"}
 	if op, ok := ops[p.Name]; ok {
-		raw, err := s.app.call(op, p.Arguments)
+		raw, err := s.app.callContext(ctx, op, p.Arguments)
 		if err != nil {
 			return errorResult(err)
 		}
@@ -262,12 +309,12 @@ func (s *server) callTool(params json.RawMessage) map[string]any {
 		return toolResult(value, false)
 	}
 	if p.Name == "daykey_run" {
-		return s.runTool(p.Arguments)
+		return s.runTool(ctx, p.Arguments)
 	}
 	return errorResult(fmt.Errorf("unknown tool %s", p.Name))
 }
 
-func (s *server) runTool(args map[string]any) map[string]any {
+func (s *server) runTool(ctx context.Context, args map[string]any) map[string]any {
 	command, _ := args["command"].(string)
 	if strings.TrimSpace(command) == "" {
 		return errorResult(errors.New("command is required"))
@@ -296,7 +343,7 @@ func (s *server) runTool(args map[string]any) map[string]any {
 		}
 		timeout = time.Duration(n) * time.Second
 	}
-	raw, err := s.app.call("secrets", map[string]any{"env": env, "command": command, "cwd": cwd})
+	raw, err := s.app.callContext(ctx, "secrets", map[string]any{"env": env, "command": command, "cwd": cwd})
 	if err != nil {
 		return errorResult(err)
 	}
@@ -306,7 +353,10 @@ func (s *server) runTool(args map[string]any) map[string]any {
 	if err := json.Unmarshal(raw, &answer); err != nil || len(answer.Env) == 0 {
 		return errorResult(errors.New("Daykey returned no values"))
 	}
-	result := s.runner(command, answer.Env, cwd, timeout)
+	if ctx.Err() != nil {
+		return errorResult(ctx.Err())
+	}
+	result := s.runner(ctx, command, answer.Env, cwd, timeout)
 	value := map[string]any{"exitCode": result.ExitCode, "stdout": result.Stdout, "stderr": result.Stderr}
 	if result.Truncated {
 		value["truncated"] = true

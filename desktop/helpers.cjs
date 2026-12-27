@@ -2,13 +2,16 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { checkRequest } = require('../core/request.cjs');
 const { spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 
 // Runs the bridge with a JSON job on stdin, so secrets never appear on a command line.
 function runHelper(binary, command, job, { timeoutMs = 20000 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, [command], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+    const context = checkRequest();
+    const child = spawn(binary, [command], { signal: context?.signal, windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+    child.stdin.on('error', () => { /* the close event reports interrupted jobs */ });
     let stderr = '';
     const timer = setTimeout(() => child.kill(), timeoutMs);
     child.stderr.setEncoding('utf8');
@@ -79,13 +82,19 @@ function createClipboard({ clipboard, binary, seconds = 30, platform = process.p
   }
 
   return {
-    copy(text) {
-      fingerprint = hash(text);
+    async copy(text) {
       if (platform === 'win32') {
-        runHelper(binary(), 'clip', { text }).catch(() => clipboard.writeText(text));
+        try {
+          await runHelper(binary(), 'clip', { text });
+        } catch (error) {
+          // A cancelled helper may already have written the clipboard.
+          try { if (hash(clipboard.readText()) === hash(text)) clipboard.clear(); } catch { /* busy */ }
+          throw error;
+        }
       } else {
         clipboard.writeText(text);
       }
+      fingerprint = hash(text);
       clearLater();
       return seconds;
     },
@@ -177,7 +186,7 @@ function landingPage({ marker, browser, zh }) {
       <code id="address">${escapeHtml(browser.url)}</code>
       <button type="button" id="copy">${escapeHtml(t('复制地址', 'Copy the address'))}</button></li>
     <li>${escapeHtml(t(`或者从菜单进去：${browser.menu[0]}`, `Or go through the menu: ${browser.menu[1]}`))}</li>
-    <li>${escapeHtml(t(`${browser.how[0]}，存到「下载」文件夹。Daykey 会自动导入，然后删掉这个明文文件。`, `${browser.how[1]}, and save to Downloads. Daykey imports the file and then deletes it.`))}</li>
+    <li>${escapeHtml(t(`${browser.how[0]}，存到「下载」文件夹。回到 Daykey 选择文件并确认导入，请手动清理明文原件。`, `${browser.how[1]}, and save to Downloads. Choose the file in Daykey, confirm the import, then remove the plaintext file yourself.`))}</li>
   </ol>
 </main>
 <script>
@@ -236,51 +245,6 @@ async function openBrowserPage({ browser, binary, dir, zh = true, extraArgs = []
   return { status, url: browser.url, marker, file, title: result.data?.title || '', reason: status === 'manual' ? (result.data?.status || result.error || 'failed') : null };
 }
 
-const PASSWORD_HEADER = /^﻿?"?(name|url)"?,/i;
-
-/**
- * 一键导入 Google / Microsoft: Daykey opens the browser's own password page; the user clicks Export there (the
- * browser asks for the Windows password); Daykey notices the new CSV in Downloads, imports it, and deletes it,
- * because it holds every password in plain text. Daykey never reads the browser's password store itself.
- */
-function watchDownloads({ dir, since = Date.now(), timeoutMs = 10 * 60 * 1000, onFile, onTimeout }) {
-  const seen = new Map();
-  let stopped = false;
-  function scan() {
-    if (stopped) return;
-    let names = [];
-    try { names = fs.readdirSync(dir).filter(name => name.toLowerCase().endsWith('.csv')); } catch { return; }
-    for (const name of names) {
-      const file = path.join(dir, name);
-      let stat;
-      try { stat = fs.statSync(file); } catch { continue; }
-      if (stat.mtimeMs < since - 2000 || stat.size === 0) continue;
-      const last = seen.get(file);
-      seen.set(file, stat.size);
-      // Ready once the size has stopped growing between two scans.
-      if (last !== stat.size) continue;
-      let head = '';
-      try {
-        const handle = fs.openSync(file, 'r');
-        const buffer = Buffer.alloc(200);
-        fs.readSync(handle, buffer, 0, 200, 0);
-        fs.closeSync(handle);
-        head = buffer.toString('utf8');
-      } catch { continue; }
-      if (!PASSWORD_HEADER.test(head) || !/password/i.test(head.split(/\r?\n/)[0])) continue;
-      stop();
-      onFile(file);
-      return;
-    }
-  }
-  const interval = setInterval(scan, 1200);
-  const timeout = setTimeout(() => { stop(); onTimeout?.(); }, timeoutMs);
-  function stop() {
-    stopped = true;
-    clearInterval(interval);
-    clearTimeout(timeout);
-  }
-  return { stop };
-}
+const { watchDownloads } = require('./import-source.cjs');
 
 module.exports = { runHelper, runHelperJson, createTyper, createClipboard, installBridge, findBrowser, landingPage, openBrowserPage, watchDownloads, BROWSERS };
